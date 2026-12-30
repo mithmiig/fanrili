@@ -152,7 +152,7 @@ def main() -> None:
         iscc = find_iscc(args.iscc)
         if not iscc:
             sys.exit("未找到 ISCC.exe：请安装 Inno Setup 6.5+ / 7，或用 --iscc 指定路径")
-        setup_name = f"ZhishiCalendar-{version}-Setup-x64.exe"
+        setup_name = f"FanCalendar-{version}-Setup-x64.exe"
         setup_path = DIST / setup_name
         run([iscc,
              f"/DAppVersion={version}",

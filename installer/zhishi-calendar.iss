@@ -37,7 +37,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
 OutputDir={#OutDir}
-OutputBaseFilename=ZhishiCalendar-{#AppVersion}-Setup-x64
+OutputBaseFilename=FanCalendar-{#AppVersion}-Setup-x64
 SetupIconFile=..\zhishi-calendar\assets\icon.ico
 UninstallDisplayIcon={app}\zhishi-calendar.exe
 UninstallDisplayName=凡日历
@@ -64,6 +64,10 @@ Source: "{#StageDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs c
 Name: "{group}\凡日历"; Filename: "{app}\zhishi-calendar.exe"
 Name: "{group}\{cm:UninstallProgram,凡日历}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\凡日历"; Filename: "{app}\zhishi-calendar.exe"; Tasks: desktopicon
+
+[Registry]
+; 卸载时清理程序写入的开机启动项（ValueType none 不创建值，仅登记卸载时删除）
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "ZhishiCalendar"; Flags: dontcreatekey uninsdeletevalue
 
 [Run]
 Filename: "{app}\zhishi-calendar.exe"; Description: "{cm:LaunchProgram,凡日历}"; Flags: nowait postinstall skipifsilent
@@ -94,6 +98,8 @@ end;
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   StopRunningApp();
+  { 清理旧版 IExpress 安装包留在开始菜单根目录的同名快捷方式，避免出现两个入口 }
+  DeleteFile(ExpandConstant('{userprograms}\凡日历.lnk'));
   Result := '';
 end;
 
@@ -101,4 +107,16 @@ procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usUninstall then
     StopRunningApp();
+  if CurUninstallStep = usPostUninstall then
+  begin
+    { 清理旧版安装遗留的快捷方式（新版自己的快捷方式已由卸载程序删除） }
+    DeleteFile(ExpandConstant('{userprograms}\凡日历.lnk'));
+    DeleteFile(ExpandConstant('{userdesktop}\凡日历.lnk'));
+    { 清掉空目录（data 目录及其中的配置 / 记事数据保留不动） }
+    RemoveDir(ExpandConstant('{app}\plugins'));
+    RemoveDir(ExpandConstant('{app}\skills\zhishi-calendar\scripts'));
+    RemoveDir(ExpandConstant('{app}\skills\zhishi-calendar'));
+    RemoveDir(ExpandConstant('{app}\skills'));
+    RemoveDir(ExpandConstant('{app}'));
+  end;
 end;
