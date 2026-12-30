@@ -1,182 +1,128 @@
-**简体中文** · [English](README.en.md)
+# 凡日历 v2.0.0
 
-# 知时日历
+一款轻量的 Windows 桌面日历小工具：接管任务栏时钟，点击右下角时间即可弹出月历、农历节气、法定节假日、黄历、实时天气；并集成**记事**（待办 / 提醒 / 纪念日 / 备忘）、整点报时与多套皮肤。
 
-点击任务栏时钟即弹出的轻量桌面日历：**农历节气 · 法定节假日 · 黄历 · 实时天气 · 待办与到点提醒 · 整点报时 · 自定义皮肤**，还能**用一句话让 AI 直接帮你加待办、换皮肤、改设置**。数据完全开放给本机文件与 AI 工具。品牌 Logo「知中藏时」：朱砂方底记事纸卡，「口」中藏「时」。
+**Windows 10 / 11 x64 · Rust · 无广告 · 无账号 · 无统计 · MIT 开源**
 
-**Windows 10 / 11 x64 · Rust 原生轻量（几 MB） · 无广告 · 无账号 · 无统计 · MIT 开源**
+> 本项目 fork 自 [Mad-hu/zhishi-calendar](https://github.com/Mad-hu/zhishi-calendar)（知时日历，MIT 协议），由 [mithmiig](https://github.com/mithmiig) 改造为「凡日历」。v2.0.0 起以原作者 v1.2.0 为新底座，保留并延续凡日历的天气与任务栏时钟定制。感谢原作者的开源贡献。
 
-[![Release](https://img.shields.io/github/v/release/Mad-hu/zhishi-calendar?label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC)](https://github.com/Mad-hu/zhishi-calendar/releases)
-[![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011%20x64-blue)](https://github.com/Mad-hu/zhishi-calendar/releases)
-[![Language](https://img.shields.io/badge/language-Rust-orange)](https://www.rust-lang.org/)
-[![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+## 凡日历相对上游 v1.2.0 的定制
 
-## 用一句话，让 AI 管你的日历
+- **品牌**：改名「凡日历」，使用凡字图标与关于页；启动时不再自动检查更新（避免被上游版本覆盖），更新源指向本 fork。
+- **和风天气接入**：设置页可选 Open-Meteo / 和风天气双源；支持账号专属 API Host + Key（`X-QW-Api-Key` 鉴权、gzip 自动解压）。
+- **主面板常驻指标**：天气就绪时黄历区首行常驻「湿度 + 花粉过敏指数」（和风生活指数 type=7，等级 1–5 中文文案）。过敏指数独立于天气源：即使天气选 Open-Meteo，只要配置了和风凭据即可显示。
+- **节假日数据源与自动重试**：节假日优先从本 fork 仓库 `data/holidays.json`（多镜像）拉取，原作者源与 holiday-cn 兜底；每年 10~12 月若本地数据尚未覆盖下一年，每天自动重试一次拉取，成功即停。
+- **任务栏时钟两行显示**（仅 Windows 10 深色任务栏）：
+  - 第一行：时间（精确到秒）+ 周几 + 节日（含圣诞节等公历/农历节日与节气）；
+  - 第二行：阳历年月日 + 农历月日；
+  - 时钟 DLL 内置 tyme4rs 农历计算，不依赖主程序运行。
+- **设置页输入法**：城市搜索与和风 Host / Key 输入框弹出系统编辑框承载输入，中文输入法候选窗跟随输入位置。
 
-不用翻菜单、不用记快捷键——把 `skills/zhishi-calendar/` 交给 Claude Code / Cursor / WorkBuddy 等 AI 工具，直接说人话就行：
+## 继承自上游 v1.2.0 的功能
 
-> **你**：帮我加个每周一 14:30 的项目周会提醒，弹窗加响铃，另外把皮肤换成朱砂红、整点报时开 8 点到 22 点。
->
-> **AI**：好的，我已更新你的知时日历——
->
-> | 事项 | 内容 |
-> | --- | --- |
-> | 新增提醒 | 项目周会 · 公历 2026-12-28 起 · 每周一 14:30 · 弹窗 + 响铃 |
-> | 外观皮肤 | 朱砂红（`skin: "vermilion"`） |
-> | 整点报时 | 开启 08:00–22:00，音色「木质轻敲」 |
->
-> 已写入 `notes.json` / `config.json` 并通知正在运行的日历立即重载，现在就能在桌面上看到。
+- **月历**：公历 / 农历对照、二十四节气、法定节假日「休 / 班」角标、年月快速选择。
+- **黄历**：宜忌、值神、冲煞、纳音、胎神、星宿、彭祖百忌等。
+- **天气**：实况 + 逐时 / 7 天预报；自动定位或指定城市搜索；本地缓存离线可看。
+- **记事插件**（默认关闭，设置 → 功能 开启）：待办 / 提醒 / 纪念日 / 备忘，支持农历与周期重复；独立窗口、到点弹窗提醒、月历格徽标；数据保存在数据目录 `notes.json`。
+- **整点报时**：可设时段、内置 3 种音色与自定义音频。
+- **皮肤**：经典 / 朱砂红 / 青瓷 / 墨蓝 / 春紫 5 套预设，支持上传自定义图片作背景并调节浓度。
+- **深色模式与布局**：自动 / 浅色 / 深色；自动 / 竖版 / 左右三档。
+- **设置与自启**：开机自动启动（默认开启，可关闭）；单实例常驻。
 
-更多自然语言示例：
-
-| 你说 | AI 做什么 |
-| --- | --- |
-| “帮我加个腊月初二的农历生日提醒，每年重复” | 农历纪念日 `cal:"lunar"` + `repeat: yearly`，每年自动提醒 |
-| “我明天有什么待办？” | 读取 `notes.json`，列出到期事项与完成状态 |
-| “把今天这个待办标成完成” | 写入 `done` 完成记录，日历徽标数字实时减一 |
-| “把日历换成深色 + 墨蓝皮肤，天气城市改成成都” | 改 `config.json` 并广播重载，立即生效 |
-| “把整点报时改成 9 点到 18 点，用自定义音频” | 更新 `chime` 时段、音色与本地音频路径 |
-
-**为什么能这么用**：知时日历把设置与记事都存成本地 JSON，程序**不做任何后台轮询**；AI 改完后发一条本地窗口消息（`ZhishiCalendarReload`），运行中的日历毫秒级重载，不重启、不联网、数据不出本机。详细字段与脚本用法见下方「AI 读写数据」。
-
-## 功能预览
-
-### 1. 月历 · 农历节气 · 黄历 · 真透明圆角
-
-公历农历对照、二十四节气、法定节假日「休 / 班」角标、黄历宜忌与冲煞本地计算；浅色 / 深色自动跟随系统，点击任务栏时钟即弹即隐（右键任务栏时钟进菜单）。窗口采用 DirectComposition 逐像素透明圆角，Windows 10 / 11 圆角一致顺滑，四周 1px 细描边在浅色壁纸上边界也清晰。
-
-| 浅色主题（竖版） | 深色主题（竖版） |
-| :-: | :-: |
-| <img src="docs/screenshots/main.png" width="265" alt="浅色主面板"> | <img src="docs/screenshots/main-dark.png" width="265" alt="深色主面板"> |
-
-### 2. 皮肤与自定义背景
-
-「设置 → 皮肤」提供 5 套主题色卡（经典 / 朱砂红 / 青瓷 / 墨蓝 / 暮紫），也支持**上传本地图片**作为背景：主面板、记事窗口同步换肤，自动叠加浅/深可读性底衬，「淡雅 → 原图感」5 档浓度自由调节；标题栏齿轮左侧常驻**调色盘快捷图标**，一键直达皮肤页。皮肤配置也可由 AI 脚本通过 `skin` / `skin_level` 修改并广播生效。
-
-<p align="center"><img src="docs/screenshots/settings-skin.png" width="300" alt="皮肤设置页"></p>
-
-### 3. 左右横版布局
-
-屏幕高度不足时自动切换（也可在设置中固定竖版或横版）：左列时间、天气与黄历，右列完整月历；横版设置页同步双列排布。
-
-<p align="center"><img src="docs/screenshots/landscape.png" width="620" alt="左右横版布局"></p>
-
-### 4. 天气实况与预报详情
-
-自动定位或搜索城市，悬停天气区展开实况详情卡（体感、湿度、风力、紫外线、三天趋势），点击详情查看逐时与 7 天预报；断网时展示本地缓存并标注。
-
-| 天气悬停详情卡 | 天气详情弹窗 |
-| :-: | :-: |
-| <img src="docs/screenshots/weather-hover.png" width="245" alt="天气悬停卡"> | <img src="docs/screenshots/weather-detail.png" width="390" alt="天气详情弹窗"> |
-
-### 5. 「记事」插件：待办 / 提醒 / 纪念日 / 备忘
-
-四类专属图标与状态标签、农历日期与周期重复；标题支持中英文流畅输入、`Ctrl+A/C/X/V` 与选区编辑，备注框加高多行自动折行，按 `Enter` 保存、备注框内回车换行。记事窗口同样支持透明圆角与自定义皮肤背景。
-
-| 记事列表（图标分类 / 标签 / 完成按钮） | 新建记事（多行备注自动折行） |
-| :-: | :-: |
-| <img src="docs/screenshots/events-list.png" width="295" alt="记事列表"> | <img src="docs/screenshots/events-edit.png" width="295" alt="新建记事"> |
-
-### 6. 日历联动与到点提醒
-
-日历格子右上角徽标显示未完成数，悬停日期浮出当天事项清单，双击日期或点徽标直达记事窗口；到点弹出独立圆角置顶提醒（稍后 10 分钟 / 完成 / 知道了），响铃并发送系统通知，支持整点报时与自定义提示音。
-
-| 悬停日期看当天事项 | 到点提醒弹窗 |
-| :-: | :-: |
-| <img src="docs/screenshots/evtip.png" width="235" alt="日历悬停当天事项"> | <img src="docs/screenshots/reminder-popup.png" width="265" alt="到点提醒弹窗"> |
-
-### 7. 功能设置 · 数据重载 · 自动更新
-
-记事插件按需加载（关闭即卸载 DLL）；报时时段、内置音色与本地自定义音频试听都在一张卡里；「重载配置」与「重载待办数据」分开互不干扰，一键打开数据目录与 AI 技能说明；关于页展示与主图标一致的「知中藏时」矢量标识，后台自动下载校验新版本，点击「立即更新」完成替换重启。
-
-| 设置 → 功能（插件 / 报时 / 重载与数据） | 设置 → 关于（自动更新） |
-| :-: | :-: |
-| <img src="docs/screenshots/settings-features.png" width="235" alt="功能设置页"> | <img src="docs/screenshots/about.png" width="235" alt="关于与自动更新"> |
-
-## AI 读写数据（开放 JSON + Skills）
-
-- **普通 JSON 文件**：数据在程序目录旁 `data\` 下——`config.json` 存设置、`notes.json` 存记事（UTF-8、支持只写部分字段深合并；目录不可写时回退 `%APPDATA%\ZhishiCalendar`，全新便携包不会串入旧系统数据）。
-- **生效方式（0 后台轮询）**：用附带脚本读写后会自动发送系统广播 `ZhishiCalendarReload` 通知日历立即重载；手动改文件后可点界面上的「重载配置 / 重载待办数据」、运行 `zhishi-calendar.exe --reload` / `zhishi_notes.py notify`，或重启日历生效。配置写坏不崩溃、不覆盖，自动备份 `*.external.bak`。
-- **交给你的 AI 工具**：把 `skills\zhishi-calendar\` 目录交给 Claude Code / Cursor / WorkBuddy 等即可（上面「用一句话，让 AI 管你的日历」就是它）。里面是自包含的 `SKILL.md` 字段说明与 `scripts\zhishi_notes.py`（纯标准库、零联网）。脚本子命令：`list` / `add` / `update` / `done` / `delete` / `config` / `path` / `validate` / `notify`（参数用 `--help` 查看；`--no-notify` 放在子命令前可只写盘不发通知）。自然语言示例：`帮我加个每周一 14:30 的周会提醒` / `腊月初二生日每年提醒` / `把皮肤换成朱砂红`——AI 会自己选子命令并广播重载。
-- **也能这样改设置**：`python zhishi_notes.py config set skin=vermilion theme=dark chime.on=true chime.from=8 chime.to=22 chime.sound=wood`（点号写法改报时等嵌套字段；支持的键：`mode` `city` `auto_start` `tray_icon` `theme` `layout` `events_enabled` `default_time` `skin` `skin_level` `chime.*`）。
-- **Skill 市场**：本 Skill 也已免费上架 [Agensi（AI Agent Skill 市场）](https://www.agensi.io/skills/zhishi-calendar-chinese-calendar-reminders)，可直接在 Claude / Cursor 等接入的 AI 里搜索到；仓库内 `skills\` 版本始终保留，内容一致。
-
-## 下载安装
-
-前往 [Releases](https://github.com/Mad-hu/zhishi-calendar/releases) 下载最新版，二选一：
-
-- **安装包（推荐）**：运行 `ZhishiCalendar-<版本>-Setup-x64.exe`（默认装到 `%LOCALAPPDATA%\Programs\ZhishiCalendar`，无需管理员权限）。
-- **便携版 zip**：解压 `ZhishiCalendar-<版本>-windows-x64.zip` 后直接运行，保持 `zhishi-calendar.exe`、`zhishi_clock.dll`、`plugins\`、`skills\` 原样放在一起。
-
-几点说明：
-
-- 默认静默驻留、开启「开机自动启动」（**设置 → 常规设置** 可关，托盘图标也可在此隐藏，隐藏后点任务栏时钟照样打开）。退出请右键任务栏时钟或托盘图标 → **退出**。
-- 程序未做代码签名：首次运行如遇 SmartScreen，选「更多信息 → 仍要运行」即可；SHA-256 校验值见 Release 附件 `SHA256SUMS.txt`。
-- 支持 Windows 10 / 11 x64（实测 Win10 与 Win11 23H2）：Win10 会接管成双行时钟外观，Win11 保留原时钟样式仅接管点击；自动定位按 IP 估算城市（可手动指定），IP 偏差或节假日未覆盖年份请知悉。
-
-## 常用操作
+## 使用说明
 
 | 操作 | 说明 |
 | --- | --- |
-| 左键 / 右键任务栏时钟（或托盘图标） | 左键弹出或收起面板；右键「显示日历 / 设置… / 退出」 |
-| 双击日期 / 点格子徽标 / 点标题栏 ✎ | 打开记事窗口（双击具体日期直接新建该日事项） |
-| 点标题栏调色盘图标 | 直接进入「设置 → 皮肤」换肤或上传图片 |
-| 记事窗快捷键 | `Enter` 保存（备注框内为换行）、`Esc` 取消/返回、`Ctrl+A/C/X/V` 剪贴板、`Shift+方向键` 或拖拽扩选 |
-| 日历键盘快捷键 | `←` / `→` 切月，`↑` / `↓` 按周选日期，`T` 回到今天，`Esc` 关闭弹窗/设置或收起面板 |
-| 面板外点击 | 自动收起主面板 |
+| 左键任务栏时间（或托盘图标） | 弹出或收起日历面板 |
+| 右键任务栏时间（或托盘图标） | 显示日历 / 设置… / 退出 |
+| 标题栏记事图标 / 双击日期 / 右键日期 | 打开记事窗口（需先在 设置 → 功能 开启记事插件） |
+| 鼠标悬停天气区域 | 展开天气卡片；点击打开天气详情 |
+| 设置 → 常规设置 | 天气位置、天气数据源（Open-Meteo / 和风）、外观、布局、开机自启、托盘图标 |
+| 设置 → 皮肤 | 预设皮肤 / 上传自定义背景图片 |
+| 设置 → 功能 | 记事插件开关、整点报时、重载配置与数据、数据目录 |
+| 设置 → 关于 | 版本、手动检查更新、项目主页 |
+| `←` / `→` / `↑` / `↓` | 切换月份 / 按周切换选中日期 |
+| `T` | 回到今天 |
+| `Esc` | 关闭弹窗 / 设置 / 选择器 |
 
-## 隐私与数据来源
+## 数据来源与隐私
 
-- **网络只用于必要数据**：天气 [Open-Meteo](https://open-meteo.com/)（备用 [wttr.in](https://wttr.in/)，仅传经纬度、免 API Key）与城市搜索；IP 归属地估算定位 [ipwho.is](https://ipwho.is/)；节假日缺缓存或未覆盖下一年时从本仓库 `data/holidays.json` 拉取一次并缓存；更新检查与下载走 GitHub Releases（SHA-256 校验）。
-- **本地计算与本地存储**：农历 / 节气 / 黄历用 [tyme4rs](https://crates.io/crates/tyme4rs) 1.5 本地计算（已与 lunar-javascript 1.7.9 在 2025–2027 年逐日比对一致）；自启通过 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 实现；缓存位于 `%LOCALAPPDATA%\ZhishiCalendar\`；除上述用途外不发起任何网络请求，无广告、无统计 SDK、无账号。
+| 数据 | 来源 | 说明 |
+| --- | --- | --- |
+| 天气（可选源一） | [Open-Meteo](https://open-meteo.com/)（主）/ [wttr.in](https://wttr.in/)（备） | 免注册，无 API Key |
+| 天气（可选源二） | [和风天气](https://dev.qweather.com/) | 需自备账号专属 Host 与 Key；**凭据仅保存在本机配置，不提交到仓库** |
+| 花粉过敏指数 | 和风天气生活指数 `/v7/indices/1d?type=7` | 独立于天气源；未配置和风时显示「—」 |
+| 城市搜索 | Open-Meteo Geocoding API | 仅发送输入的关键字 |
+| 自动定位 | [ipwho.is](https://ipwho.is/)（备用 [myip.ipip.net](https://myip.ipip.net/)） | IP 归属地估算，不读取系统定位权限 |
+| 农历 / 节气 / 黄历 | [tyme4rs](https://crates.io/crates/tyme4rs) 1.5 | 本地计算 |
+| 法定节假日 | 本 fork `data/holidays.json` 优先，原作者源与 holiday-cn 兜底 | 内置数据 + 本地缓存 + 在线更新三层，离线可用 |
+| 软件更新 | 本 fork 的 GitHub Releases | **启动自动检查已关闭**，仅保留设置 → 关于的手动入口 |
+
+- 数据目录：程序目录下的 `data\`（`config.json` 系统配置、`notes.json` 记事数据、`skins\` 自定义皮肤）；程序目录不可写时回退 `%APPDATA%\ZhishiCalendar\`。
+- 从凡日历 1.x 升级：旧配置 `%APPDATA%\ZhishiCalendar\config.json` 首次启动自动迁移到 `data\config.json`（旧文件保留作备份）；旧版待办 `todos.json` 不再使用。
+- 缓存位于 `%LOCALAPPDATA%\ZhishiCalendar\`。
+- 不含广告、统计 SDK、埋点或账号系统。
 
 ## 从源码构建
 
-环境：Rust 1.100+（MSVC 工具链，edition 2024）与 Visual Studio Build Tools（已配置静态 CRT，产物不依赖 VC++ 运行库）。
+环境要求：Rust 1.100+（MSVC 工具链，edition 2024）与 Visual Studio Build Tools（C++ 生成工具）。项目已通过 `.cargo/config.toml` 启用静态 CRT，产物不依赖 VC++ 运行库。
 
 ```powershell
-# 构建三个产物（也可直接运行 python tools/package.py 一键构建并打包）
-cd zhishi-clock;    cargo build --release; cd ..
-cd zhishi-events;   cargo build --release; cd ..
-cd zhishi-calendar; cargo build --release; cd ..
+# 1. 构建任务栏时钟模块（生成 zhishi_clock.dll）
+cd zhishi-clock
+cargo build --release
 
-# 手动运行目录：zhishi-calendar.exe 与 zhishi_clock.dll 同级；
-# 记事插件放 plugins\zhishi-events.dll，skills\ 放 exe 同级
+# 2. 构建记事插件（生成 zhishi_events.dll）
+cd ..\zhishi-events
+cargo build --release
 
-# 测试与门禁
-cd zhishi-calendar; cargo test --locked; cd ..
-cd zhishi-events;   cargo test --locked; cd ..
-python tools\smoke.py                                  # 61 个界面状态离屏渲染冒烟
-python tools\e2e_test.py --report dist/e2e-report.json # 真实进程鼠标键盘 E2E（17 个场景）
-python tools\release_gate.py verify --tag v1.2.0      # 校验 Code Review + E2E 发布门禁签核
+# 3. 构建主程序（生成 zhishi-calendar.exe）
+cd ..\zhishi-calendar
+cargo build --release
 
-# 打包与 README 截图（打包 Inno Setup 需 6.5+，可用 INNO_SETUP_HOME 指定路径）
-python tools\package.py            # 输出到 dist\：安装包、zip、SHA256SUMS.txt、update.json
-python tools\capture_screenshots.py # 需 pip install pillow
+# 4. 把 exe、zhishi_clock.dll、plugins\zhishi-events.dll 放到同一目录后运行
 ```
 
-**发布门禁**：推送 `v*` 标签会触发 `release.yml`，必须存在与当前代码指纹 `code_digest` 完全一致的 `docs/release-gates/<tag>.json`（记录通过的 Code Review 与 E2E 报告哈希），且 CI 重跑单测、冒烟和真实进程 E2E、最终发布前二次校验门禁通过后才上线；签核后改动任何源码都会让门禁失效。
+### 测试与打包
 
-**目录结构**：
+```powershell
+# 单元测试（日历 / 天气解析 / 节假日转换 / 记事编辑 / 皮肤存储等）
+cd zhishi-calendar
+cargo test
 
-```text
-zhishi-calendar/  主程序（自绘界面、日历、天气、托盘、更新）   zhishi-clock/  任务栏时钟注入 DLL
-zhishi-events/    记事插件 DLL（待办/提醒/纪念日/备忘）        skills/        AI 读写技能与脚本
-tools/            打包、离屏冒烟、E2E、门禁与截图脚本         installer/     Inno Setup 安装脚本
-data/             在线节假日数据 holidays.json                docs/          README 截图、门禁签核与赞助码
+# 离屏渲染冒烟测试（不启动时钟、不联网）
+cd ..
+python tools\smoke.py
+
+# 打包：zip + SHA256SUMS.txt + update.json + Inno Setup 安装包
+python tools\package.py            # 无 Inno Setup 时加 --no-installer 只打 zip
 ```
 
-常用调试环境变量：`ZHISHI_SHOW=1`（启动即显示）、`ZHISHI_MOCK=1`（固定天气离线调试）、`ZHISHI_DATA=<dir>`（隔离数据目录）、`ZHISHI_OPEN_EVENTS=1`（启动即开记事窗）；离屏截图 `ZHISHI_CAPTURE` 系列参数见 `tools/smoke.py` 与 `tools/capture_screenshots.py`。
+### 调试环境变量
 
-## 定制、赞助与开源
+| 变量 | 作用 |
+| --- | --- |
+| `ZHISHI_SHOW=1` | 启动后立即显示面板（默认静默） |
+| `ZHISHI_MOCK=1` | 使用固定天气数据，便于离线调试 |
+| `ZHISHI_DATA=<dir>` | 改用指定目录保存配置与缓存（测试隔离） |
+| `ZHISHI_OPEN_EVENTS=1` | 启动后直接打开记事窗口 |
+| `ZHISHI_STATE=ok\|hover\|settings\|settings_city\|skin_tab\|features\|about\|...` | 离屏截图状态 |
+| `ZHISHI_QW=1` | 截图时模拟已配置和风数据源 |
+| `ZHISHI_CAPTURE=out.bmp` | 离屏渲染单帧到 BMP 后退出 |
+| `ZHISHI_NO_UPDATE=1` / `ZHISHI_NO_HOLIDAY=1` | 跳过更新检查 / 节假日拉取（测试用） |
 
-- **定制与合作**：功能增减、界面品牌配色或同类 Windows 桌面效率工具定制，欢迎邮件 [450287549@qq.com](mailto:450287549@qq.com) 或提交 [Issue](https://github.com/Mad-hu/zhishi-calendar/issues)。
-- **赞助支持**：若觉得好用欢迎自愿请作者喝杯咖啡（不影响任何功能、不提供额外权益）：
+## 已知限制
 
-<p align="center">
-  <img src="docs/sponsor_wechat.png" width="150" alt="微信收款码"> &nbsp;&nbsp;&nbsp;
-  <img src="docs/sponsor_alipay.png" width="150" alt="支付宝收款码"><br>
-  <sub>微信 · 支付宝（仅用于个人自愿赞赏）</sub>
-</p>
+- **任务栏两行时钟仅在 Windows 10 + 深色任务栏生效**（Win11 为 XAML 任务栏，保留系统原生外观；Win10 浅色任务栏同样交回系统绘制）。
+- 时钟加宽属于系统级窗口调整，任务栏重建 / 分辨率变化后程序会自动纠偏；若程序被任务管理器强行结束，explorer 可能因残留子类化而重启一次，重新打开程序即可恢复。
+- 花粉过敏指数需要和风账号具备天气指数权限（按量计费档每月含 5 万次免费额度）。
+- 暂未做代码签名，首次运行可能触发 SmartScreen，选择「更多信息 → 仍要运行」即可。
 
-[MIT](LICENSE) © 2026 Mad-hu · 界面与图标原创；第三方依赖许可证见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
+## 致谢与许可
+
+- 基座项目：[知时日历 Mad-hu/zhishi-calendar](https://github.com/Mad-hu/zhishi-calendar)，[MIT License](LICENSE) © 2026 Mad-hu。
+- 节假日兜底数据：[NateScarlet/holiday-cn](https://github.com/NateScarlet/holiday-cn)（MIT）。
+- 农历计算：[tyme4rs](https://crates.io/crates/tyme4rs)；天气：[Open-Meteo](https://open-meteo.com/)、[和风天气](https://dev.qweather.com/)。
+- 第三方依赖许可证清单见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
+
+本 fork 为个人使用改造的项目，不承接商业定制；使用中遇到问题欢迎在本仓库提 Issue。

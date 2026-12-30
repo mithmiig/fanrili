@@ -304,6 +304,113 @@ unsafe extern "system" {
     fn IsClipboardFormatAvailable(format: u32) -> i32;
     fn GetClipboardData(format: u32) -> *mut c_void;
     fn SetClipboardData(format: u32, mem: *mut c_void) -> *mut c_void;
+    fn SetFocus(hwnd: *mut c_void) -> *mut c_void;
+    fn CreateWindowExW(ex: u32, cls: *const u16, title: *const u16, style: u32, x: i32, y: i32, w: i32, h: i32, parent: *mut c_void, menu: usize, hinst: *mut c_void, param: *mut c_void) -> *mut c_void;
+    fn GetWindowTextW(hwnd: *mut c_void, buf: *mut u16, max: i32) -> i32;
+    fn SetWindowTextW(hwnd: *mut c_void, text: *const u16) -> i32;
+    fn SendMessageW(hwnd: *mut c_void, msg: u32, wp: usize, lp: isize) -> isize;
+    fn GetParent(hwnd: *mut c_void) -> *mut c_void;
+    fn CallWindowProcW(orig: *mut c_void, hwnd: *mut c_void, msg: u32, wp: usize, lp: isize) -> isize;
+    fn SetWindowLongPtrW(hwnd: *mut c_void, idx: i32, val: isize) -> isize;
+}
+
+#[link(name = "gdi32")]
+unsafe extern "system" {
+    fn CreateFontW(h: i32, w: i32, esc: i32, orient: i32, weight: i32, italic: u32, underline: u32, strike: u32, charset: u32, out: u32, clip: u32, quality: u32, family: u32, face: *const u16) -> *mut c_void;
+    fn SetTextColor(hdc: *mut c_void, color: u32) -> u32;
+    fn SetBkColor(hdc: *mut c_void, color: u32) -> u32;
+    fn CreateSolidBrush(color: u32) -> *mut c_void;
+    fn DeleteObject(obj: *mut c_void) -> i32;
+}
+
+// ---------------------------------------------------------------------------
+// 系统编辑框覆盖层：自绘输入框无法让输入法候选窗跟随（TSF 只认真实编辑控件），
+// 因此在点击输入框时于其位置弹出一个透明的标准 EDIT 控件承载输入，
+// 内容变化实时回传到自绘状态。参考优效日历的 edit + TSF 方案。
+// ---------------------------------------------------------------------------
+
+const WS_CHILD: u32 = 0x4000_0000;
+const WS_VISIBLE: u32 = 0x1000_0000;
+const ES_AUTOHSCROLL: u32 = 0x0080;
+const SW_HIDE_CONST: i32 = 0;
+const WM_COMMAND: u32 = 0x0111;
+const WM_CTLCOLOREDIT: u32 = 0x0133;
+const WM_SETFONT: u32 = 0x0030;
+const EN_CHANGE: u32 = 0x0300;
+const BN_CLICKED: u32 = 0;
+const WM_APP_EDIT_CLOSE: u32 = 0x8010;
+
+static EDIT_HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+static EDIT_SHOWN: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+static EDIT_ORIG: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+static EDIT_KIND: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+static EDIT_FONT: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
+unsafe extern "system" fn edit_subclass(hwnd: *mut c_void, msg: u32, wp: usize, lp: isize) -> isize {
+    // Esc：通知父窗口收起并同步失焦状态
+    if msg == 0x0100 /*WM_KEYDOWN*/ && wp == 0x1B {
+        let parent = GetParent(hwnd);
+        SendMessageW(parent, WM_APP_EDIT_CLOSE, 0, 0);
+        return 0;
+    }
+    CallWindowProcW(EDIT_ORIG.load(Ordering::Relaxed) as *mut c_void, hwnd, msg, wp, lp)
+}
+
+/// 在面板逻辑矩形处显示系统编辑框。
+unsafe fn show_overlay_edit(parent: *mut c_void, kind: u8, rect: (f32, f32, f32, f32), text: &str, scale: f32) {
+    let (x, y, w, h) = (
+        (rect.0 * scale).round() as i32,
+        (rect.1 * scale).round() as i32,
+        (rect.2 * scale).round() as i32,
+        (rect.3 * scale).round() as i32,
+    );
+    let cls = wide16("EDIT");
+    let mut e = EDIT_HWND.load(Ordering::Relaxed);
+    if e == 0 {
+        let hinst = GetModuleHandleW(std::ptr::null());
+        let font_h = (13.0 * scale).round() as i32;
+        let face = wide16("Microsoft YaHei UI");
+        let font = CreateFontW(-font_h, 0, 0, 0, 400, 0, 0, 0, 134 /*GB2312_CHARSET*/, 0, 0, 5, 0x20 /*FF_DONTCARE*/, face.as_ptr());
+        EDIT_FONT.store(font as isize, Ordering::Relaxed);
+        e = CreateWindowExW(
+            0,
+            cls.as_ptr(),
+            std::ptr::null(),
+            WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL,
+            x, y, w, h,
+            parent, 0, hinst, std::ptr::null_mut(),
+        ) as isize;
+        if e == 0 {
+            return;
+        }
+        let orig = SetWindowLongPtrW(e as *mut c_void, -4 /*GWLP_WNDPROC*/, edit_subclass as *const () as usize as isize);
+        EDIT_ORIG.store(orig, Ordering::Relaxed);
+        EDIT_HWND.store(e, Ordering::Relaxed);
+        if font != std::ptr::null_mut() {
+            SendMessageW(e as *mut c_void, WM_SETFONT, font as usize, 1);
+        }
+    }
+    let eh = e as *mut c_void;
+    EDIT_KIND.store(kind, Ordering::Relaxed);
+    EDIT_SHOWN.store(1, Ordering::Relaxed);
+    let t = wide16(text);
+    SetWindowTextW(eh, t.as_ptr());
+    SetWindowPos(eh, std::ptr::null_mut(), x, y, w, h, 0x0040 /*SWP_SHOWWINDOW*/);
+    SetFocus(eh);
+}
+
+fn hide_overlay_edit() {
+    let e = EDIT_HWND.load(Ordering::Relaxed);
+    if e != 0 {
+        EDIT_SHOWN.store(0, Ordering::Relaxed);
+        unsafe { ShowWindow(e as *mut c_void, SW_HIDE_CONST) };
+    }
+}
+
+/// ColorF(0..1) → COLORREF。
+fn colorref(c: windows_canvas::ColorF) -> u32 {
+    let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
+    q(c.r) | (q(c.g) << 8) | (q(c.b) << 16)
 }
 
 #[link(name = "shell32")]
@@ -444,7 +551,7 @@ fn add_tray_icon(hwnd: *mut c_void) {
     nid.u_flags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     nid.u_callback_message = WM_APP_TRAY;
     nid.h_icon = hicon;
-    set_tip(&mut nid.sz_tip, concat!("知时日历 v", env!("CARGO_PKG_VERSION")));
+    set_tip(&mut nid.sz_tip, concat!("凡日历 v", env!("CARGO_PKG_VERSION")));
     unsafe {
         // 图标已存在（如重复同步）时 NIM_ADD 会失败，退回 NIM_MODIFY 确保状态与提示同步
         if Shell_NotifyIconW(NIM_ADD, &mut nid) == 0 {
@@ -1179,6 +1286,15 @@ fn capture(path: &str) -> windows_canvas::Result<()> {
             st.ev_mem = ui.ev_mem.clone();
             st.ev_count = ui.ev_count;
             st.chime = ui.chime.clone();
+            // 截图验收：ZHISHI_QW=1 模拟已配置和风数据源（仅离屏截图路径生效）
+            if std::env::var("ZHISHI_QW").as_deref() == Ok("1") {
+                st.wx_provider = 1;
+                ui.wx_provider = 1;
+                st.qw_host = "abcd1234.qweatherapi.com".into();
+                st.qw_key = "demo-key-0123456789".into();
+                ui.qw_host.clone_from(&st.qw_host);
+                ui.qw_key.clone_from(&st.qw_key);
+            }
             match state.as_str() {
                 "skin_tab" => {
                     st.tab = StTab::Skin;
@@ -1359,10 +1475,15 @@ struct App {
     seq_search: u64,
     last_fetch: Option<Instant>,
     wx_loading: bool,
+    /// 节假日自动拉取：是否正在拉取 / 上次尝试时间（10~12 月缺下一年数据时每天重试一次）
+    holiday_fetching: bool,
+    last_holiday_try: Option<Instant>,
 
     // 托盘 / 显隐
     visible: bool,
     was_active: bool,
+    /// 右键菜单「设置…」打开的设置页：常驻显示，点击别处不自动收起（直到关闭/返回）
+    settings_pinned: bool,
     last_hide: Option<Instant>,
     last_toggle: Option<Instant>,
 
@@ -1826,9 +1947,9 @@ impl App {
 
         // Windows 系统通知（与提醒弹窗、提示音同时发出）
         let note_title = if chime && items.is_empty() {
-            "知时日历 · 整点报时".to_string()
+            "凡日历 · 整点报时".to_string()
         } else {
-            "知时日历 · 事项提醒".to_string()
+            "凡日历 · 事项提醒".to_string()
         };
         let mut note_body = if !items.is_empty() {
             if items.len() == 1 {
@@ -2317,10 +2438,15 @@ impl App {
         self.wx_loading = true;
         let spawn = std::thread::Builder::new()
             .stack_size(256 * 1024)
-            .spawn(move || {
-                let res = api::fetch_weather(&c2);
-                let _ = tx.send(NetMsg::Wx { seq, city: c2, res });
-                wake_ui();
+            .spawn({
+                let provider = self.cfg.wx_provider.clone();
+                let qhost = self.cfg.qw_host.clone();
+                let qkey = self.cfg.qw_key.clone();
+                move || {
+                    let res = api::fetch_weather(&c2, &provider, &qhost, &qkey);
+                    let _ = tx.send(NetMsg::Wx { seq, city: c2, res });
+                    wake_ui();
+                }
             });
         let _ = spawn;
     }
@@ -2429,6 +2555,7 @@ impl App {
                     }
                 }
                 NetMsg::Holiday(res) => {
+                    self.holiday_fetching = false;
                     if let Ok(d) = res {
                         holiday::store_online(&d);
                         self.ui.rebuild();
@@ -2460,10 +2587,31 @@ impl App {
     /// 在线拉取一次节假日数据（本地无缓存或未覆盖下一年时；失败静默回退内置数据）。
     fn request_holiday_check(&mut self) {
         let tx = self.tx.clone();
-        holiday::spawn_fetch(move |res| {
+        let year = self.ui.today.y;
+        self.holiday_fetching = true;
+        self.last_holiday_try = Some(Instant::now());
+        holiday::spawn_fetch(year, move |res| {
             let _ = tx.send(NetMsg::Holiday(res));
             wake_ui();
         });
+    }
+
+    /// 每年 10~12 月（国务院通常在这时发布下一年放假通知）：
+    /// 若本地节假日数据还没覆盖到下一年，就每天自动重试一次拉取，直到成功写入为止。
+    fn maybe_holiday_refresh(&mut self) {
+        if self.mock_mode || self.holiday_fetching || std::env::var("ZHISHI_NO_HOLIDAY").is_ok() {
+            return;
+        }
+        if !(10..=12).contains(&self.ui.today.m) {
+            return;
+        }
+        if !holiday::needs_next_year(self.ui.today.y) {
+            return;
+        }
+        if self.last_holiday_try.is_some_and(|t| t.elapsed().as_secs() < 86_400) {
+            return;
+        }
+        self.request_holiday_check();
     }
 
     /// 启动后后台检查更新（商店版不检查，由商店负责更新）。
@@ -2560,14 +2708,20 @@ impl App {
 
     fn hide_panel(&mut self) {
         unsafe {
+            hide_overlay_edit();
             KillTimer(self.hwnd, 2);
             ShowWindow(self.hwnd, SW_HIDE);
         }
         self.visible = false;
         self.was_active = false;
+        self.settings_pinned = false;
         self.last_hide = Some(Instant::now());
         self.ui.pointer_leave();
         self.ui.hover = None;
+        // 收起即重置浮层状态：下次打开回到初始界面（不残留设置页/选择器）
+        self.ui.settings = None;
+        self.ui.picker = None;
+        self.ui.edit_req.take();
     }
 
     /// 把外部修改后的配置应用到运行态（只处理发生变化的字段）。
@@ -2644,6 +2798,23 @@ impl App {
             changed = true;
         }
 
+        // 天气数据源 / 和风凭据
+        if old.wx_provider != new.wx_provider || old.qw_host != new.qw_host || old.qw_key != new.qw_key {
+            self.ui.wx_provider = if new.wx_provider == "qweather" { 1 } else { 0 };
+            self.ui.qw_host = new.qw_host.clone();
+            self.ui.qw_key = new.qw_key.clone();
+            if let Some(st) = &mut self.ui.settings {
+                st.wx_provider = self.ui.wx_provider;
+                st.qw_host = self.ui.qw_host.clone();
+                st.qw_key = self.ui.qw_key.clone();
+            }
+            changed = true;
+            if !self.mock_mode {
+                let c = self.city.clone();
+                self.request_wx(c);
+            }
+        }
+
         // 记事插件开关
         if old.events_enabled != new.events_enabled {
             self.ev_set_enabled(new.events_enabled);
@@ -2710,6 +2881,9 @@ impl App {
                 st.tray_icon = self.ui.tray_icon;
                 st.ev_on = self.ui.events_on;
                 st.chime = self.ui.chime.clone();
+                st.wx_provider = self.ui.wx_provider;
+                st.qw_host = self.ui.qw_host.clone();
+                st.qw_key = self.ui.qw_key.clone();
             }
         }
         if do_notes {
@@ -2783,6 +2957,44 @@ impl App {
         let acts = self.ui.take_acts();
         for a in acts {
             match a {
+                Act::GrabFocus => {
+                    // 输入框需要键盘焦点：与 show_panel 相同的 AttachThreadInput 兜底
+                    unsafe {
+                        let fg = GetForegroundWindow();
+                        let my_tid = GetCurrentThreadId();
+                        let fg_tid = if fg.is_null() { 0 } else { GetWindowThreadProcessId(fg, std::ptr::null_mut()) };
+                        let attached = fg_tid != 0 && fg_tid != my_tid && AttachThreadInput(my_tid, fg_tid, 1) != 0;
+                        SetForegroundWindow(self.hwnd);
+                        if attached {
+                            AttachThreadInput(my_tid, fg_tid, 0);
+                        }
+                        // 有编辑框请求 → 弹出系统 EDIT 覆盖层（输入法候选窗随之定位）
+                        if let Some((kind, rect, text)) = self.ui.edit_req.take() {
+                            show_overlay_edit(self.hwnd, kind, rect, &text, self.scale);
+                        } else {
+                            SetFocus(self.hwnd);
+                        }
+                    }
+                }
+                Act::SetWxProvider(i) => {
+                    self.cfg.wx_provider = if i == 1 { "qweather".into() } else { "openmeteo".into() };
+                    self.save_cfg();
+                    // 立即用新数据源刷新天气
+                    let c = self.city.clone();
+                    self.request_wx(c);
+                }
+                Act::SaveQwCreds { host, key } => {
+                    if self.cfg.qw_host != host || self.cfg.qw_key != key {
+                        self.cfg.qw_host = host.clone();
+                        self.cfg.qw_key = key.clone();
+                        self.ui.qw_host = host;
+                        self.ui.qw_key = key;
+                        self.save_cfg();
+                        // 凭据变化后刷新（Host/Key 留空会自动回退 Open-Meteo）
+                        let c = self.city.clone();
+                        self.request_wx(c);
+                    }
+                }
                 Act::CloseWindow => {
                     self.hide_panel();
                 }
@@ -2962,6 +3174,13 @@ impl App {
                     self.save_cfg();
                 }
             }
+        }
+        // 设置页已退出（点了关闭/Esc/收起等）→ 取消常驻，恢复正常「点外自动收起」
+        if self.settings_pinned && self.ui.settings.is_none() {
+            self.settings_pinned = false;
+        }
+        if self.ui.settings.is_none() && EDIT_SHOWN.load(Ordering::Relaxed) != 0 {
+            hide_overlay_edit();
         }
     }
 
@@ -3306,6 +3525,8 @@ fn show_app_menu(app: &Rc<RefCell<App>>, hwnd: *mut c_void) {
                     a.sync_now();
                     a.show_panel();
                     a.ui.open_settings();
+                    // 从右键菜单进入设置：常驻显示，直到用户关闭/返回（左键面板的自动收起逻辑不变）
+                    a.settings_pinned = true;
                 }
                 3 => {
                     a.stop_clock();
@@ -4043,7 +4264,7 @@ fn handle_message(app: &Rc<RefCell<App>>, hwnd: *mut c_void, msg: u32, wparam: u
             if let Ok(mut a) = app.try_borrow_mut() {
                 if (wparam & 0xffff) != 0 {
                     a.was_active = true;
-                } else if can_auto_hide_panel(
+                } else if !a.settings_pinned && can_auto_hide_panel(
                     a.visible,
                     a.was_active,
                     a.dragging,
@@ -4140,6 +4361,14 @@ fn handle_message(app: &Rc<RefCell<App>>, hwnd: *mut c_void, msg: u32, wparam: u
             None
         }
         WM_LBUTTONDOWN => {
+            // 面板收到按下 = 点击在编辑框之外：收起编辑框并同步失焦
+            if EDIT_HWND.load(Ordering::Relaxed) != 0 {
+                let kind = EDIT_KIND.load(Ordering::Relaxed);
+                hide_overlay_edit();
+                if let Ok(mut a) = app.try_borrow_mut() {
+                    a.ui.edit_closed(kind);
+                }
+            }
             let mut a = app.borrow_mut();
             let (px, py) = lp_xy(lparam);
             let sc = a.scale;
@@ -4251,6 +4480,75 @@ fn handle_message(app: &Rc<RefCell<App>>, hwnd: *mut c_void, msg: u32, wparam: u
             }
             Some(0)
         }
+        // 系统编辑框：内容变化 / 回车提交 / Esc 收起
+        WM_COMMAND => {
+            let code = ((wparam >> 16) & 0xFFFF) as u32;
+            let id = (wparam & 0xFFFF) as u32;
+            let ctl = lparam as *mut c_void;
+            let e = EDIT_HWND.load(Ordering::Relaxed);
+            if e != 0 && !ctl.is_null() && ctl as isize == e {
+                let kind = EDIT_KIND.load(Ordering::Relaxed);
+                if code == EN_CHANGE {
+                    let mut buf = [0u16; 512];
+                    let n = unsafe { GetWindowTextW(ctl, buf.as_mut_ptr(), buf.len() as i32) };
+                    let s = String::from_utf16_lossy(&buf[..n.max(0) as usize]);
+                    let mut a = app.borrow_mut();
+                    a.ui.on_edit_text(kind, s);
+                    a.flush_acts();
+                    wake_ui();
+                } else if code == BN_CLICKED && id == 0 {
+                    // 回车（编辑框未设 ES_WANTRETURN 时 Enter 发 BN_CLICKED）
+                    {
+                        let mut a = app.borrow_mut();
+                        a.ui.edit_enter(kind);
+                        a.flush_acts();
+                    }
+                    if kind != 0 {
+                        hide_overlay_edit();
+                        unsafe { SetFocus(hwnd as *mut c_void) };
+                    }
+                    wake_ui();
+                }
+            }
+            Some(0)
+        }
+        WM_APP_EDIT_CLOSE => {
+            let kind = EDIT_KIND.load(Ordering::Relaxed);
+            hide_overlay_edit();
+            unsafe { SetFocus(hwnd as *mut c_void) };
+            {
+                let mut a = app.borrow_mut();
+                a.ui.edit_closed(kind);
+                a.flush_acts();
+            }
+            wake_ui();
+            Some(0)
+        }
+        // 编辑框配色跟随面板主题
+        WM_CTLCOLOREDIT => {
+            let hdc = wparam as *mut c_void;
+            let (bg, fg) = {
+                let t = theme::pal();
+                (colorref(t.surface), colorref(t.text))
+            };
+            unsafe {
+                SetTextColor(hdc, fg);
+                SetBkColor(hdc, bg);
+            }
+            static BRUSH: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+            static BRUSH_CLR: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0xFFFF_FFFF);
+            let cur = BRUSH_CLR.load(Ordering::Relaxed);
+            if cur != bg {
+                let old = BRUSH.swap(0, Ordering::SeqCst);
+                if old != 0 {
+                    unsafe { DeleteObject(old as *mut c_void) };
+                }
+                let b = unsafe { CreateSolidBrush(bg) };
+                BRUSH.store(b as isize, Ordering::Relaxed);
+                BRUSH_CLR.store(bg, Ordering::Relaxed);
+            }
+            Some(BRUSH.load(Ordering::Relaxed) as isize)
+        }
         WM_TIMER => {
             // 守卫定时器：鼠标按下且位于面板外 → 自动收起（比等待失活更可靠）
             if wparam == 2 {
@@ -4269,7 +4567,7 @@ fn handle_message(app: &Rc<RefCell<App>>, hwnd: *mut c_void, msg: u32, wparam: u
                             let lb = unsafe { GetAsyncKeyState(1) } as u16 & 0x8000 != 0;
                             let rb = unsafe { GetAsyncKeyState(2) } as u16 & 0x8000 != 0;
                             let mb = unsafe { GetAsyncKeyState(4) } as u16 & 0x8000 != 0;
-                            if lb || rb || mb {
+                            if (lb || rb || mb) && !a.settings_pinned {
                                 a.hide_panel();
                             }
                         }
@@ -4374,7 +4672,7 @@ impl CompositionHost {
 fn run() -> windows_canvas::Result<()> {
     // `zhishi-calendar.exe --exit`：安装包 / 更新流程用来请正在运行的实例正常退出（还原时钟并卸载钩子）
     if std::env::args().any(|a| a == "--exit") {
-        let title = wide16("知时日历");
+        let title = wide16("凡日历");
         let w = unsafe { FindWindowW(std::ptr::null(), title.as_ptr()) };
         if !w.is_null() {
             unsafe { PostMessageW(w, WM_APP_EXIT, 0, 0) };
@@ -4415,6 +4713,10 @@ fn run() -> windows_canvas::Result<()> {
     ui.chime = cfg.chime.clone();
     ui.tray_icon = cfg.tray_icon.unwrap_or(true);
     ui.default_time = cfg.default_time.clone().unwrap_or_else(|| "09:00".into());
+    // 天气源与和风凭据同步到视图层
+    ui.wx_provider = if cfg.wx_provider == "qweather" { 1 } else { 0 };
+    ui.qw_host = cfg.qw_host.clone();
+    ui.qw_key = cfg.qw_key.clone();
     // 布局：自动=屏幕可用高度不足时使用左右布局；竖版 / 左右 按用户偏好
     ui.layout = store::layout_index(&cfg.layout);
     ui.landscape = match ui.layout {
@@ -4480,8 +4782,11 @@ fn run() -> windows_canvas::Result<()> {
         seq_search: 0,
         last_fetch: None,
         wx_loading: false,
+        holiday_fetching: false,
+        last_holiday_try: None,
         visible: false,
         was_active: false,
+        settings_pinned: false,
         last_hide: None,
         last_toggle: None,
         clock_dll: std::ptr::null_mut(),
@@ -4527,7 +4832,7 @@ fn run() -> windows_canvas::Result<()> {
         stale_detach_tries: 0,
     }));
     let app_msg = app.clone();
-    let window = Window::new("知时日历")
+    let window = Window::new("凡日历")
         .client_size(dpi_pixels(W, sys_scale), dpi_pixels(H, sys_scale))
         .style(WS_POPUP)
         .ex_style(WS_EX_TOPMOST | WS_EX_TOOLWINDOW)
@@ -4537,7 +4842,7 @@ fn run() -> windows_canvas::Result<()> {
 
     // 记事独立窗口：无边框工具窗，初始隐藏；与主窗口共用同一线程消息循环
     let app_ev_msg = app.clone();
-    let ev_window = Window::new("知时日历 · 记事")
+    let ev_window = Window::new("凡日历 · 记事")
         .client_size(
             dpi_pixels(evui::WIN_W.round() as i32, sys_scale),
             (evui::WIN_H * sys_scale).round() as i32,
@@ -4561,7 +4866,7 @@ fn run() -> windows_canvas::Result<()> {
 
     // 到点提醒独立小窗口：无边框、不抢焦点、置顶；仅在提醒时显示
     let app_pop_msg = app.clone();
-    let pop_window = Window::new("知时日历 · 提醒")
+    let pop_window = Window::new("凡日历 · 提醒")
         .client_size(
             dpi_pixels(evui::POPUP_W.round() as i32, sys_scale).max(1),
             (186.0 * sys_scale).round().max(1.0) as i32,
@@ -4644,10 +4949,8 @@ fn run() -> windows_canvas::Result<()> {
                 a.request_locate();
             }
         }
-        // 启动后后台检查更新（测试可用 ZHISHI_NO_UPDATE=1 关闭；商店版内部直接跳过）
-        if std::env::var("ZHISHI_NO_UPDATE").is_err() {
-            a.request_update_check();
-        }
+        // 凡日历：启动时不再自动检查更新（避免被上游版本覆盖）；
+        // 手动入口保留在「设置 → 关于」，更新源已指向自己的 fork。
         if need_holiday && std::env::var("ZHISHI_NO_HOLIDAY").is_err() {
             a.request_holiday_check();
         }
@@ -4925,6 +5228,8 @@ fn run() -> windows_canvas::Result<()> {
                 let city = a.city.clone();
                 a.request_wx(city);
             }
+            // 每年 10~12 月：节假日数据缺下一年时自动每天重试拉取，直到成功
+            a.maybe_holiday_refresh();
         }
 
         // 自定义提示音：选择文件需要模态消息循环，放在 App 借用释放后执行

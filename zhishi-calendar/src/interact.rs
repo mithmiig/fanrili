@@ -56,6 +56,12 @@ pub enum Hot {
     Layout(u8),
     /// 「天气位置」旁问号：悬停显示说明气泡
     Help,
+    /// 天气数据源选择（0=Open-Meteo 1=和风）
+    WxProvider(u8),
+    /// 和风 API Host 输入框
+    QwHostInput,
+    /// 和风 API Key 输入框
+    QwKeyInput,
     /// 设置→功能：记事插件开关
     StEvSw,
     /// 设置→功能：报时与提醒开关 / 时段下拉 / 音色 / 试听 / 自定义音频 / 全天提醒时刻下拉
@@ -144,6 +150,12 @@ pub enum Act {
     SkinPickFile,
     /// 调整自定义皮肤图片浓度档位（0..4）
     SetSkinLevel(u8),
+    /// 切换天气数据源（0=Open-Meteo 1=和风）
+    SetWxProvider(u8),
+    /// 保存和风凭据（回车或失焦时提交；仅写本机配置）
+    SaveQwCreds { host: String, key: String },
+    /// 输入框需要键盘焦点（宿主 SetForegroundWindow + 弹出系统编辑框覆盖层）
+    GrabFocus,
 }
 
 impl Ui {
@@ -390,8 +402,36 @@ impl Ui {
             }
             Hot::Opt(mode) => self.click_mode(mode),
             Hot::StChip(i) => self.click_chip(i),
-            Hot::StInput => self.focus_input(),
+            Hot::StInput => {
+                self.focus_input();
+                self.request_edit(1);
+            }
             Hot::SgItem(i) => self.pick_suggest(i),
+            Hot::WxProvider(i) => {
+                if let Some(st) = &mut self.settings {
+                    if st.wx_provider != i {
+                        st.wx_provider = i;
+                        st.qw_focus = None;
+                        self.wx_provider = i;
+                        st.scroll = 0.0;
+                        self.acts.push(Act::SetWxProvider(i));
+                    }
+                }
+            }
+            Hot::QwHostInput => {
+                if let Some(st) = &mut self.settings {
+                    st.qw_focus = Some(0);
+                    st.focus = false;
+                }
+                self.request_edit(2);
+            }
+            Hot::QwKeyInput => {
+                if let Some(st) = &mut self.settings {
+                    st.qw_focus = Some(1);
+                    st.focus = false;
+                }
+                self.request_edit(3);
+            }
             Hot::AutoStart => {
                 if let Some(st) = &mut self.settings {
                     let v = !st.auto_start;
@@ -548,6 +588,91 @@ impl Ui {
                 st.suggest = None;
                 st.focus = false;
             }
+            // 和风输入框失焦 → 提交凭据（仅写本机配置）
+            if !matches!(h, Hot::QwHostInput | Hot::QwKeyInput) && st.qw_focus.is_some() {
+                st.qw_focus = None;
+                self.commit_qw_creds();
+            }
+        }
+    }
+
+    /// 提交和风凭据编辑副本。
+    fn commit_qw_creds(&mut self) {
+        if let Some(st) = &self.settings {
+            self.acts.push(Act::SaveQwCreds {
+                host: st.qw_host.trim().to_string(),
+                key: st.qw_key.trim().to_string(),
+            });
+        }
+    }
+
+    /// 请求宿主在指定输入框位置弹出系统编辑框（解决自绘窗口输入法候选窗错位问题）。
+    fn request_edit(&mut self, kind: u8) {
+        if let Some(r) = self.edit_rects[kind as usize].get() {
+            let text = match kind {
+                1 => self.settings.as_ref().map(|st| st.query.clone()).unwrap_or_default(),
+                2 => self.settings.as_ref().map(|st| st.qw_host.clone()).unwrap_or_default(),
+                _ => self.settings.as_ref().map(|st| st.qw_key.clone()).unwrap_or_default(),
+            };
+            self.edit_req.set(Some((kind, r, text)));
+            self.acts.push(Act::GrabFocus);
+        }
+    }
+
+    /// 系统编辑框内容变化回传。
+    pub fn on_edit_text(&mut self, kind: u8, text: String) {
+        match kind {
+            1 => {
+                if let Some(st) = &mut self.settings {
+                    st.query = text;
+                }
+                self.on_query_changed();
+            }
+            2 => {
+                if let Some(st) = &mut self.settings {
+                    st.qw_host = text;
+                }
+            }
+            _ => {
+                if let Some(st) = &mut self.settings {
+                    st.qw_key = text;
+                }
+            }
+        }
+    }
+
+    /// 系统编辑框回车：执行提交动作。
+    pub fn edit_enter(&mut self, kind: u8) {
+        match kind {
+            1 => {
+                let has = self
+                    .settings
+                    .as_ref()
+                    .map_or(false, |st| st.suggest.as_ref().map_or(false, |l| !l.is_empty()));
+                if has {
+                    self.pick_suggest(0);
+                }
+            }
+            2 | 3 => self.commit_qw_creds(),
+            _ => {}
+        }
+    }
+
+    /// 编辑框被收起（Esc / 点击别处）：同步失焦状态并按需提交。
+    pub fn edit_closed(&mut self, kind: u8) {
+        match kind {
+            1 => {
+                if let Some(st) = &mut self.settings {
+                    st.focus = false;
+                }
+            }
+            2 | 3 => {
+                self.commit_qw_creds();
+                if let Some(st) = &mut self.settings {
+                    st.qw_focus = None;
+                }
+            }
+            _ => {}
         }
     }
 
@@ -650,6 +775,9 @@ impl Ui {
             st.ev_count = self.ev_count;
             st.ev_mem = self.ev_mem.clone();
             st.chime = self.chime.clone();
+            st.wx_provider = self.wx_provider;
+            st.qw_host = self.qw_host.clone();
+            st.qw_key = self.qw_key.clone();
         }
         self.settings_anim.fire(self.now);
         self.search_due = None;
@@ -782,6 +910,31 @@ impl Ui {
 
     /// 键盘按下（WM_KEYDOWN）；返回是否已处理（拦截系统默认行为）。
     pub fn key_down(&mut self, vk: u32) -> bool {
+        // 和风凭据输入框获得焦点时的编辑键
+        if let Some(st) = &mut self.settings {
+            if st.qw_focus.is_some() {
+                match vk {
+                    Self::VK_ESCAPE | Self::VK_RETURN => {
+                        st.qw_focus = None;
+                        self.commit_qw_creds();
+                        return true;
+                    }
+                    Self::VK_BACK => {
+                        match st.qw_focus {
+                            Some(0) => {
+                                st.qw_host.pop();
+                            }
+                            Some(1) => {
+                                st.qw_key.pop();
+                            }
+                            _ => {}
+                        }
+                        return true;
+                    }
+                    _ => return true, // 输入框聚焦时吞掉其余按键，避免误触日历快捷键
+                }
+            }
+        }
         // 搜索框获得焦点时的编辑键
         if self.in_search_input() {
             match vk {
@@ -887,10 +1040,20 @@ impl Ui {
 
     /// 字符输入（WM_CHAR）。
     pub fn char_input(&mut self, ch: char) {
-        if !self.in_search_input() {
+        if ch.is_control() {
             return;
         }
-        if ch.is_control() {
+        // 和风凭据输入框
+        if let Some(st) = &mut self.settings {
+            if let Some(k) = st.qw_focus {
+                let (field, cap) = if k == 0 { (&mut st.qw_host, 100usize) } else { (&mut st.qw_key, 200usize) };
+                if field.chars().count() < cap {
+                    field.push(ch);
+                }
+                return;
+            }
+        }
+        if !self.in_search_input() {
             return;
         }
         if let Some(st) = &mut self.settings {

@@ -70,6 +70,14 @@ pub struct Settings {
     pub confirm_del: Option<String>,
     /// 内容区滚动偏移（像素）
     pub scroll: f32,
+    /// 天气数据源：0=Open-Meteo 1=和风
+    pub wx_provider: u8,
+    /// 和风 API Host（编辑副本，回车或失焦时保存）
+    pub qw_host: String,
+    /// 和风 API Key（编辑副本，仅本机保存）
+    pub qw_key: String,
+    /// 当前聚焦的和风输入框：None=无 0=Host 1=Key
+    pub qw_focus: Option<u8>,
 }
 
 pub const QUICK_CITIES: [&str; 6] = ["北京", "上海", "广州", "深圳", "杭州", "成都"];
@@ -94,6 +102,10 @@ impl Settings {
             pick: None,
             confirm_del: None,
             scroll: 0.0,
+            wx_provider: 0,
+            qw_host: String::new(),
+            qw_key: String::new(),
+            qw_focus: None,
         }
     }
 }
@@ -134,7 +146,7 @@ fn card_gap(ui: &Ui) -> f32 {
 /// 两列时右列第一张卡片 / 竖版单列「通用」区第一张卡片的 y
 const GEN_CARDS_2COL: f32 = 38.0;
 
-const HELP_TEXT: &str = "天气数据来自 Open-Meteo（备用源 wttr.in，均失败时显示上次缓存）。自动定位通过 IP 归属地估算城市，仅用于获取天气，不会保存或上传。";
+const HELP_TEXT: &str = "天气数据可在「天气数据源」选择 Open-Meteo（免注册）或和风天气（需在设置填写专属 API Host 与 Key，凭据仅保存在本机）。未选和风时仍会自动补取和风花粉过敏指数（若已配置）。自动定位通过 IP 归属地估算城市，仅用于获取天气，不会保存或上传。";
 const HELP_W: f32 = 238.0;
 const POP_LH: f32 = 18.4;
 
@@ -178,10 +190,23 @@ fn gen_cards_h(p: &Painter, ui: &Ui, col_w: f32) -> f32 {
 
 /// 天气位置区（含城市搜索区）的高度
 fn weather_end_y(st: &Settings) -> f32 {
-    if st.mode == WxMode::City {
-        CITY_END
+    prov_end(st)
+}
+
+// ---- 天气数据源区（和风 / Open-Meteo 选择 + 凭据输入）----
+
+/// 数据源区顶部 y（位于天气位置/城市区之下，局部坐标，不含 y_off）
+fn prov_top(st: &Settings) -> f32 {
+    let base = if st.mode == WxMode::City { CITY_END } else { OPTS_TOP + OPT_H };
+    base + 14.0
+}
+/// 数据源区底部 y（含输入框与提示）
+fn prov_end(st: &Settings) -> f32 {
+    let pt = prov_top(st);
+    if st.wx_provider == 1 {
+        pt + 22.0 + 52.0 + 10.0 + 32.0 + 8.0 + 32.0 + 6.0 + 30.0
     } else {
-        OPTS_TOP + OPT_H
+        pt + 22.0 + 52.0 + 4.0
     }
 }
 
@@ -511,6 +536,83 @@ fn draw_weather(p: &Painter, s: &DrawingSession, st: &Settings, ui: &Ui, col_w: 
     if st.mode == WxMode::City {
         draw_city_area(p, s, st, ui, col_w, y_off);
     }
+    draw_provider_area(p, s, st, ui, col_w, y_off);
+}
+
+/// 天气数据源区：Open-Meteo / 和风 单选 + 和风凭据输入（仅本机保存）
+fn draw_provider_area(p: &Painter, s: &DrawingSession, st: &Settings, ui: &Ui, col_w: f32, y_off: f32) {
+    let pt = prov_top(st) + y_off;
+    let t_label = Ts::new(11.5, W_NORMAL, 0.0).ls(0.4);
+    p.text(s, 0.0, pt, "天气数据源", &t_label, pal().text3);
+
+    let cw = (col_w - OPT_GAP) / 2.0;
+    let t_opt_t = Ts::new(12.5, W_SEMI, 0.0);
+    let t_opt_d = Ts::new(11.0, W_NORMAL, 0.0);
+    let opts = [
+        (0u8, "Open-Meteo", "免注册（备用 wttr.in）"),
+        (1u8, "和风天气", "需专属 Host 与 Key"),
+    ];
+    let oy = pt + 22.0;
+    for (i, (idx, title, desc)) in opts.iter().enumerate() {
+        let x = i as f32 * (cw + OPT_GAP);
+        let checked = st.wx_provider == *idx;
+        ui.add_hot(Hot::WxProvider(*idx), x, oy, cw, OPT_H);
+        if checked {
+            p.fill_rrect(s, x, oy, cw, OPT_H, 10.0, pal().opt_sel_bg);
+            p.inset_border(s, x, oy, cw, OPT_H, 10.0, pal().accent_border_strong, 1.5);
+        } else {
+            p.fill_rrect(s, x, oy, cw, OPT_H, 10.0, pal().surface);
+            p.inset_border(s, x, oy, cw, OPT_H, 10.0, pal().line(0.06), 1.0);
+        }
+        draw_radio(p, s, x + 10.0, oy + 10.0, checked);
+        p.text(s, x + 32.0, oy + 9.0, title, &t_opt_t, pal().text);
+        p.text_trim(s, x + 32.0, oy + 28.0, cw - 38.0, desc, &t_opt_d, pal().text3);
+    }
+
+    if st.wx_provider != 1 {
+        return;
+    }
+    let iy = oy + OPT_H + 10.0;
+    draw_qw_input(p, s, st, ui, 0.0, iy, col_w, "API Host，如 abcd1234.qweatherapi.com", &st.qw_host.clone(), st.qw_focus == Some(0), Hot::QwHostInput);
+    draw_qw_input(p, s, st, ui, 0.0, iy + 40.0, col_w, "API Key（仅保存在本机）", &st.qw_key.clone(), st.qw_focus == Some(1), Hot::QwKeyInput);
+    let t_hint = Ts::new(10.5, W_NORMAL, 14.0);
+    p.text_wrap(
+        s,
+        0.0,
+        iy + 86.0,
+        col_w,
+        "在和风控制台「设置-开发者信息」获取专属 API Host；Key 在项目详情中查看。留空则自动回退 Open-Meteo。",
+        &t_hint,
+        pal().text3,
+        14.0,
+    );
+}
+
+/// 设置页文本输入行（复用城市搜索框样式）。
+fn draw_qw_input(p: &Painter, s: &DrawingSession, st: &Settings, ui: &Ui, bx: f32, by: f32, bw: f32, placeholder: &str, value: &str, focused: bool, hot: Hot) {
+    let bh = 32.0f32;
+    ui.add_hot(hot, bx, by, bw, bh);
+    let idx = if matches!(hot, Hot::QwHostInput) { 2 } else { 3 };
+    // 编辑框覆盖层用的是面板窗口客户区坐标：必须加上列表头/滚动/列偏移（hot_off），
+    // 否则编辑框会弹在面板左上角而不是输入框处，点输入框要点很多次才能点中它。
+    let (off_x, off_y) = ui.hot_off.get();
+    ui.edit_rects[idx].set(Some((bx + off_x, by + off_y, bw, bh)));
+    p.fill_rrect(s, bx, by, bw, bh, 8.0, pal().surface);
+    if focused {
+        p.stroke_rrect(s, bx - 1.0, by - 1.0, bw + 2.0, bh + 2.0, 9.0, pal().accent_ring, 2.0);
+        p.stroke_rrect(s, bx + 0.5, by + 0.5, bw - 1.0, bh - 1.0, 7.5, pal().accent, 1.0);
+    } else {
+        p.inset_border(s, bx, by, bw, bh, 8.0, pal().line(0.10), 1.0);
+    }
+    let t_input = Ts::new(12.0, W_NORMAL, 0.0);
+    let ih = p.text_height(&t_input);
+    let iy = by + (bh - ih) / 2.0;
+    if value.is_empty() {
+        p.text_trim(s, bx + 11.0, iy, bw - 22.0, placeholder, &t_input, pal().placeholder);
+    } else {
+        p.text_trim(s, bx + 11.0, iy, bw - 22.0, value, &t_input, pal().text);
+    }
+    let _ = st;
 }
 
 fn draw_city_area(p: &Painter, s: &DrawingSession, st: &Settings, ui: &Ui, col_w: f32, y_off: f32) {
@@ -524,6 +626,8 @@ fn draw_city_area(p: &Painter, s: &DrawingSession, st: &Settings, ui: &Ui, col_w
     // 搜索框
     let (bx, by, bw, bh) = (0.0f32, CITY_SEARCH_Y + y_off, col_w, 32.0f32);
     ui.add_hot(Hot::StInput, bx, by, bw, bh);
+    let (off_x, off_y) = ui.hot_off.get();
+    ui.edit_rects[1].set(Some((bx + off_x, by + off_y, bw, bh)));
     p.fill_rrect(s, bx, by, bw, bh, 8.0, pal().surface);
     if st.focus {
         p.stroke_rrect(s, bx - 1.0, by - 1.0, bw + 2.0, bh + 2.0, 9.0, pal().accent_ring, 2.0);
@@ -1509,162 +1613,20 @@ fn draw_del_confirm(p: &Painter, s: &DrawingSession, st: &Settings, ui: &Ui) {
 // 关于页
 // ---------------------------------------------------------------------------
 
-// 与 zhishi-calendar/assets/logo.svg 同源的矢量字形（G3 知中藏时），坐标已按 512 viewBox 预变换。
-static ABOUT_LOGO_PAPER: icons::Icon = icons::Icon {
-    vb: 512.0,
-    shapes: &[
-        icons::Shape { fill: Some(0xFFFBF5E8u32), stroke: None, width: 0.0, round_cap: false, round_join: false, opacity: 1.0, cmds: &[
-            icons::Cmd { op: 0, v: [138.000, 88.000, 0.000, 0.000, 0.000, 0.000] },
-            icons::Cmd { op: 1, v: [374.000, 88.000, 0.000, 0.000, 0.000, 0.000] },
-            icons::Cmd { op: 2, v: [394.987, 88.000, 412.000, 105.013, 412.000, 126.000] },
-            icons::Cmd { op: 1, v: [412.000, 384.000, 0.000, 0.000, 0.000, 0.000] },
-            icons::Cmd { op: 1, v: [368.000, 428.000, 0.000, 0.000, 0.000, 0.000] },
-            icons::Cmd { op: 1, v: [138.000, 428.000, 0.000, 0.000, 0.000, 0.000] },
-            icons::Cmd { op: 2, v: [117.013, 428.000, 100.000, 410.987, 100.000, 390.000] },
-            icons::Cmd { op: 1, v: [100.000, 126.000, 0.000, 0.000, 0.000, 0.000] },
-            icons::Cmd { op: 2, v: [100.000, 105.013, 117.013, 88.000, 138.000, 88.000] },
-            icons::Cmd { op: 3, v: [0.000, 0.000, 0.000, 0.000, 0.000, 0.000] },
-        ] },
-        icons::Shape { fill: Some(0xFFE7DAC0u32), stroke: None, width: 0.0, round_cap: false, round_join: false, opacity: 1.0, cmds: &[
-            icons::Cmd { op: 0, v: [412.000, 382.000, 0.000, 0.000, 0.000, 0.000] },
-            icons::Cmd { op: 1, v: [384.000, 382.000, 0.000, 0.000, 0.000, 0.000] },
-            icons::Cmd { op: 2, v: [374.059, 382.000, 366.000, 390.059, 366.000, 400.000] },
-            icons::Cmd { op: 1, v: [366.000, 428.000, 0.000, 0.000, 0.000, 0.000] },
-            icons::Cmd { op: 3, v: [0.000, 0.000, 0.000, 0.000, 0.000, 0.000] },
-        ] },
-        icons::Shape { fill: Some(0xFFF1E6CFu32), stroke: None, width: 0.0, round_cap: false, round_join: false, opacity: 1.0, cmds: &[
-            icons::Cmd { op: 0, v: [366.000, 428.000, 0.000, 0.000, 0.000, 0.000] },
-            icons::Cmd { op: 1, v: [366.000, 400.000, 0.000, 0.000, 0.000, 0.000] },
-            icons::Cmd { op: 2, v: [366.000, 384.536, 378.536, 382.000, 394.000, 382.000] },
-            icons::Cmd { op: 1, v: [412.000, 382.000, 0.000, 0.000, 0.000, 0.000] },
-            icons::Cmd { op: 3, v: [0.000, 0.000, 0.000, 0.000, 0.000, 0.000] },
-        ] },
-    ],
-};
-static ABOUT_LOGO_ZHI_SHI: icons::Icon = icons::Icon {
-    vb: 512.0,
-    shapes: &[
-        icons::Shape { fill: Some(0xFFD83522u32), stroke: None, width: 0.0, round_cap: false, round_join: false, opacity: 1.0, cmds: &[
-            icons::Cmd { op: 0, v: [123.090, 409.340, 0.000, 0.000, 0.000, 0.000] },
-            icons::Cmd { op: 2, v: [132.000, 401.800, 140.050, 392.720, 147.230, 382.100] },
-            icons::Cmd { op: 2, v: [154.430, 371.480, 160.430, 360.520, 165.230, 349.220] },
-            icons::Cmd { op: 2, v: [170.020, 337.900, 173.110, 326.770, 174.470, 315.820] },
-            icons::Cmd { op: 2, v: [149.130, 315.820, 130.960, 316.160, 120.000, 316.840] },
-            icons::Cmd { op: 1, v: [120.000, 297.310, 0.000, 0.000, 0.000, 0.000] },
-            icons::Cmd { op: 2, v: [130.270, 297.990, 149.470, 298.330, 177.550, 298.330] },
-            icons::Cmd { op: 2, v: [179.610, 283.950, 180.640, 266.490, 180.640, 245.920] },
-            icons::Cmd { op: 1, v: [157.000, 245.920, 0.000, 0.000, 0.000, 0.000] },
-            icons::Cmd { op: 2, v: [153.570, 255.510, 148.440, 266.830, 141.590, 279.840] },
-            icons::Cmd { op: 2, v: [134.050, 277.790, 127.200, 276.080, 121.030, 274.710] },
-            icons::Cmd { op: 2, v: [125.830, 267.850, 130.620, 258.780, 135.420, 247.460] },
-            icons::Cmd { op: 2, v: [140.220, 236.160, 144.150, 225.190, 147.230, 214.580] },
-            icons::Cmd { op: 2, v: [150.320, 203.960, 152.550, 194.540, 153.910, 186.320] },
-            icons::Cmd { op: 2, v: [160.770, 188.370, 168.650, 190.080, 177.550, 191.450] },
-            icons::Cmd { op: 2, v: [174.130, 196.250, 171.380, 201.740, 169.330, 207.890] },
-            icons::Cmd { op: 2, v: [167.280, 214.060, 164.880, 220.920, 162.140, 228.450] },
-            icons::Cmd { op: 2, v: [201.190, 228.450, 225.520, 228.110, 235.110, 227.430] },
-            icons::Cmd { op: 1, v: [235.110, 245.920, 0.000, 0.000, 0.000, 0.000] },
-            icons::Cmd { op: 1, v: [200.170, 245.920, 0.000, 0.000, 0.000, 0.000] },
-            icons::Cmd { op: 2, v: [200.170, 261.000, 199.480, 278.470, 198.110, 298.330] },
-            icons::Cmd { op: 2, v: [214.560, 298.330, 228.940, 297.990, 241.280, 297.310] },
-            icons::Cmd { op: 1, v: [241.280, 316.840, 0.000, 0.000, 0.000, 0.000] },
-            icons::Cmd { op: 2, v: [228.940, 316.160, 213.520, 315.820, 195.020, 315.820] },
-            icons::Cmd { op: 2, v: [194.340, 323.340, 192.970, 330.540, 190.920, 337.390] },
-            icons::Cmd { op: 2, v: [197.090, 342.190, 203.930, 347.490, 211.470, 353.320] },
-            icons::Cmd { op: 2, v: [219.000, 359.150, 228.590, 368.910, 240.250, 382.620] },
-            icons::Cmd { op: 2, v: [235.450, 384.670, 229.980, 389.460, 223.810, 397.000] },
-            icons::Cmd { op: 2, v: [217.640, 386.720, 211.300, 378.330, 204.780, 371.820] },
-            icons::Cmd { op: 2, v: [198.290, 365.320, 191.600, 359.320, 184.750, 353.830] },
-            icons::Cmd { op: 2, v: [180.640, 364.790, 174.300, 376.450, 165.740, 388.770] },
-            icons::Cmd { op: 2, v: [157.180, 401.110, 148.440, 412.070, 139.540, 421.660] },
-            icons::Cmd { op: 2, v: [136.100, 417.560, 130.620, 413.440, 123.090, 409.340] },
-            icons::Cmd { op: 3, v: [0.000, 0.000, 0.000, 0.000, 0.000, 0.000] },
-            icons::Cmd { op: 0, v: [245.920, 224.550, 0.000, 0.000, 0.000, 0.000] },
-            icons::Cmd { op: 1, v: [387.990, 224.550, 0.000, 0.000, 0.000, 0.000] },
-            icons::Cmd { op: 1, v: [387.990, 403.450, 0.000, 0.000, 0.000, 0.000] },
-            icons::Cmd { op: 1, v: [245.920, 403.450, 0.000, 0.000, 0.000, 0.000] },
-            icons::Cmd { op: 3, v: [0.000, 0.000, 0.000, 0.000, 0.000, 0.000] },
-            icons::Cmd { op: 0, v: [261.710, 242.960, 0.000, 0.000, 0.000, 0.000] },
-            icons::Cmd { op: 1, v: [261.710, 382.410, 0.000, 0.000, 0.000, 0.000] },
-            icons::Cmd { op: 1, v: [372.210, 382.410, 0.000, 0.000, 0.000, 0.000] },
-            icons::Cmd { op: 1, v: [372.210, 242.960, 0.000, 0.000, 0.000, 0.000] },
-            icons::Cmd { op: 3, v: [0.000, 0.000, 0.000, 0.000, 0.000, 0.000] },
-            icons::Cmd { op: 0, v: [304.770, 278.400, 0.000, 0.000, 0.000, 0.000] },
-            icons::Cmd { op: 2, v: [304.510, 287.540, 304.390, 298.590, 304.390, 311.550] },
-            icons::Cmd { op: 2, v: [304.390, 324.500, 304.510, 334.660, 304.770, 342.030] },
-            icons::Cmd { op: 1, v: [296.760, 342.030, 0.000, 0.000, 0.000, 0.000] },
-            icons::Cmd { op: 1, v: [296.760, 334.790, 0.000, 0.000, 0.000, 0.000] },
-            icons::Cmd { op: 1, v: [281.520, 334.790, 0.000, 0.000, 0.000, 0.000] },
-            icons::Cmd { op: 1, v: [281.520, 347.360, 0.000, 0.000, 0.000, 0.000] },
-            icons::Cmd { op: 1, v: [273.520, 347.360, 0.000, 0.000, 0.000, 0.000] },
-            icons::Cmd { op: 2, v: [273.770, 335.670, 273.900, 323.990, 273.900, 312.310] },
-            icons::Cmd { op: 2, v: [273.900, 300.370, 273.770, 289.060, 273.520, 278.400] },
-            icons::Cmd { op: 3, v: [0.000, 0.000, 0.000, 0.000, 0.000, 0.000] },
-            icons::Cmd { op: 0, v: [340.580, 289.820, 0.000, 0.000, 0.000, 0.000] },
-            icons::Cmd { op: 2, v: [340.580, 282.210, 340.450, 275.100, 340.200, 268.490] },
-            icons::Cmd { op: 1, v: [348.580, 268.490, 0.000, 0.000, 0.000, 0.000] },
-            icons::Cmd { op: 2, v: [348.330, 275.100, 348.200, 282.210, 348.200, 289.820] },
-            icons::Cmd { op: 2, v: [352.010, 289.820, 356.070, 289.700, 360.390, 289.440] },
-            icons::Cmd { op: 1, v: [360.390, 296.690, 0.000, 0.000, 0.000, 0.000] },
-            icons::Cmd { op: 2, v: [356.070, 296.430, 352.010, 296.310, 348.200, 296.310] },
-            icons::Cmd { op: 1, v: [348.200, 347.360, 0.000, 0.000, 0.000, 0.000] },
-            icons::Cmd { op: 2, v: [348.200, 351.170, 346.670, 353.580, 343.630, 354.600] },
-            icons::Cmd { op: 2, v: [340.580, 355.610, 336.640, 356.380, 331.820, 356.880] },
-            icons::Cmd { op: 2, v: [331.820, 353.830, 330.420, 350.910, 327.620, 348.120] },
-            icons::Cmd { op: 2, v: [332.450, 348.630, 335.820, 348.760, 337.720, 348.500] },
-            icons::Cmd { op: 2, v: [339.630, 348.250, 340.580, 346.600, 340.580, 343.550] },
-            icons::Cmd { op: 1, v: [340.580, 296.310, 0.000, 0.000, 0.000, 0.000] },
-            icons::Cmd { op: 2, v: [327.880, 296.310, 317.210, 296.430, 308.580, 296.690] },
-            icons::Cmd { op: 1, v: [308.580, 289.440, 0.000, 0.000, 0.000, 0.000] },
-            icons::Cmd { op: 2, v: [316.710, 289.700, 327.370, 289.820, 340.580, 289.820] },
-            icons::Cmd { op: 3, v: [0.000, 0.000, 0.000, 0.000, 0.000, 0.000] },
-            icons::Cmd { op: 0, v: [296.760, 328.310, 0.000, 0.000, 0.000, 0.000] },
-            icons::Cmd { op: 1, v: [296.760, 309.260, 0.000, 0.000, 0.000, 0.000] },
-            icons::Cmd { op: 1, v: [281.520, 309.260, 0.000, 0.000, 0.000, 0.000] },
-            icons::Cmd { op: 1, v: [281.520, 328.310, 0.000, 0.000, 0.000, 0.000] },
-            icons::Cmd { op: 3, v: [0.000, 0.000, 0.000, 0.000, 0.000, 0.000] },
-            icons::Cmd { op: 0, v: [296.760, 302.780, 0.000, 0.000, 0.000, 0.000] },
-            icons::Cmd { op: 1, v: [296.760, 284.870, 0.000, 0.000, 0.000, 0.000] },
-            icons::Cmd { op: 1, v: [281.520, 284.870, 0.000, 0.000, 0.000, 0.000] },
-            icons::Cmd { op: 1, v: [281.520, 302.780, 0.000, 0.000, 0.000, 0.000] },
-            icons::Cmd { op: 3, v: [0.000, 0.000, 0.000, 0.000, 0.000, 0.000] },
-            icons::Cmd { op: 0, v: [320.390, 306.590, 0.000, 0.000, 0.000, 0.000] },
-            icons::Cmd { op: 2, v: [323.690, 311.930, 326.860, 317.640, 329.910, 323.740] },
-            icons::Cmd { op: 2, v: [327.370, 324.500, 324.700, 325.640, 321.910, 327.170] },
-            icons::Cmd { op: 2, v: [319.880, 321.070, 316.960, 315.360, 313.150, 310.020] },
-            icons::Cmd { op: 2, v: [315.430, 309.010, 317.850, 307.860, 320.390, 306.590] },
-            icons::Cmd { op: 3, v: [0.000, 0.000, 0.000, 0.000, 0.000, 0.000] },
-        ] },
-    ],
-};
 fn draw_about_left(p: &Painter, s: &DrawingSession, col_w: f32, foot_y: f32) {
     let cx = col_w / 2.0;
-    // Hero：Logo + 名称 + 版本
+    // Hero：Logo + 名称 + 版本（凡日历：蓝底圆角 + 楷体「凡」）
     let lx = cx - 28.0;
     let ly = 22.0;
-    // 与 assets/logo.svg 完全同源的矢量构图：图标红底在 512 画布中占 28..484，放大到 62 画布使红底视觉宽约 55px
-    let k = 62.0 / 512.0;
-    let ox = lx - 3.0;
-    let oy = ly - 3.0;
-    let paper = rgba(251, 245, 232, 1.0);
-    let seal_red = rgba(216, 53, 34, 1.0);
-    p.shadow_rrect(s, ox + 28.0 * k, oy + 28.0 * k, 456.0 * k, 456.0 * k, 112.0 * k, 3.5, 2.0, rgba(109, 17, 7, 0.22));
-    p.fill_rrect_linear(s, ox + 28.0 * k, oy + 28.0 * k, 456.0 * k, 456.0 * k, 112.0 * k, 135.0, &[(0.0, pal().about_logo_a), (1.0, pal().about_logo_b)]);
-    p.stroke_rrect(s, ox + 30.0 * k, oy + 30.0 * k, 452.0 * k, 452.0 * k, 110.0 * k, rgba(255, 255, 255, 0.22), 4.0 * k);
-    p.icon(s, &ABOUT_LOGO_PAPER, ox, oy, 62.0, paper);
-    p.fill_ellipse(s, ox + 187.4 * k, oy + 128.0 * k, 14.0 * k, 14.0 * k, seal_red);
-    p.fill_ellipse(s, ox + 324.6 * k, oy + 128.0 * k, 14.0 * k, 14.0 * k, seal_red);
-    // 撕线虚线（等比复刻 SVG 中 stroke-width 5 / dasharray 10 12 的撕线）
-    let mut dx = 138.0_f32;
-    while dx < 374.0 {
-        let dw = 10.0_f32.min(374.0 - dx);
-        p.fill_rect(s, ox + dx * k, oy + (170.0 - 2.5) * k, dw * k, 5.0 * k, rgba(226, 214, 190, 1.0));
-        dx += 22.0;
-    }
-    p.icon(s, &ABOUT_LOGO_ZHI_SHI, ox, oy, 62.0, seal_red);
+    p.shadow_rrect(s, lx, ly, 56.0, 56.0, 15.0, 10.0, 7.0, rgba(0, 103, 192, 0.5));
+    p.fill_rrect_linear(s, lx, ly, 56.0, 56.0, 15.0, 135.0, &[(0.0, pal().about_logo_a), (1.0, pal().about_logo_b)]);
+    let t_logo = Ts::new(27.0, W_BOLD, 0.0).fam("STKaiti");
+    let lw = p.text_width(&t_logo, "凡");
+    let lh = p.text_height(&t_logo);
+    p.text(s, lx + (56.0 - lw) / 2.0 - 0.5, ly + (56.0 - lh) / 2.0 - 2.5, "凡", &t_logo, WHITE);
 
     let t_name = Ts::new(17.0, W_BOLD, 0.0).ls(1.5);
-    p.text_center(s, cx, 88.5, "知时日历", &t_name, pal().text);
+    p.text_center(s, cx, 88.5, "凡日历", &t_name, pal().text);
     let t_ver = Ts::new(11.5, W_NORMAL, 0.0);
     let ver_text = format!("版本 {}", env!("CARGO_PKG_VERSION"));
     p.text_center(s, cx, 114.3, &ver_text, &t_ver, pal().text3);
@@ -1672,11 +1634,11 @@ fn draw_about_left(p: &Painter, s: &DrawingSession, col_w: f32, foot_y: f32) {
     // 简介（两行居中）
     let t_desc = Ts::new(12.0, W_NORMAL, 21.0);
     p.text_center(s, cx, 152.1, "一款轻量的 Windows 桌面日历小工具，", &t_desc, pal().text2);
-    p.text_center(s, cx, 173.1, "集月历、农历节气、法定节假日、黄历与天气于一体。", &t_desc, pal().text2);
+    p.text_center(s, cx, 173.1, "集月历、农历节气、法定节假日、黄历、天气与记事于一体。", &t_desc, pal().text2);
 
     // 底部版权说明
     let t_foot = Ts::new(11.0, W_NORMAL, 0.0);
-    p.text_center(s, cx, foot_y, "界面与图标为本项目原创 · 以 MIT 协议开源", &t_foot, pal().text3);
+    p.text_center(s, cx, foot_y, "凡日历 · 基于知时日历（MIT）改造开源", &t_foot, pal().text3);
 }
 
 fn draw_about_right(p: &Painter, s: &DrawingSession, ui: &Ui, col_w: f32, list_y: f32, repo_y: f32) {
@@ -1687,7 +1649,7 @@ fn draw_about_right(p: &Painter, s: &DrawingSession, ui: &Ui, col_w: f32, list_y
     let rows = [
         ("版本号", ver_v.as_str()),
         ("农历 / 节气 / 黄历", "tyme4rs 1.5"),
-        ("天气与城市搜索", "Open-Meteo"),
+        ("天气与城市搜索", "Open-Meteo / 和风天气"),
         ("节假日数据", "国务院办公厅 2026 / 2027 年通知"),
     ];
     let t_row = Ts::new(12.0, W_NORMAL, 0.0);
@@ -1790,11 +1752,11 @@ fn draw_repo_card(p: &Painter, s: &DrawingSession, ui: &Ui, y: f32, w: f32) {
     p.text(s, 12.0, y + 16.0, "项目主页", &t_title, pal().text);
 
     let t_sub = Ts::new(11.5, W_NORMAL, 18.0);
-    p.text(s, 12.0, y + 47.0, "知时日历已开源在 GitHub", &t_sub, pal().text2);
-    p.text(s, 12.0, y + 65.0, "欢迎 Star、反馈问题；仓库内有赞助二维码", &t_sub, pal().text2);
+    p.text(s, 12.0, y + 47.0, "凡日历已开源在 GitHub", &t_sub, pal().text2);
+    p.text(s, 12.0, y + 65.0, "欢迎 Star、反馈问题；基于知时日历（MIT）改造", &t_sub, pal().text2);
 
     let t_note = Ts::new(10.5, W_NORMAL, 0.0);
-    p.text(s, 12.0, y + 110.0, "纯自愿 · 不影响任何功能 · 使用默认浏览器打开", &t_note, pal().text3);
+    p.text(s, 12.0, y + 110.0, "点击卡片或右上角按钮 · 使用默认浏览器打开", &t_note, pal().text3);
 
     // 右上角胶囊按钮「打开 GitHub ↗」：hover 时由浅蓝底蓝字过渡为强调色底白字
     let (pw, ph) = (92.0f32, 28.0f32);

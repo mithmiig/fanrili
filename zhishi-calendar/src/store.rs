@@ -52,6 +52,20 @@ pub struct SavedConfig {
     /// 自定义图片浓度档位（0..4：淡雅/偏淡/适中/清晰/原图感，默认 2）
     #[serde(default)]
     pub skin_level: Option<u8>,
+    /// 天气数据源："openmeteo"（默认）| "qweather"
+    #[serde(default = "default_wx_provider")]
+    pub wx_provider: String,
+    /// 和风账号专属 API Host（形如 xxx.qweatherapi.com，不含 https://）。
+    /// 凭据只存本机 config.json，绝不写入源码或提交到仓库。
+    #[serde(default)]
+    pub qw_host: String,
+    /// 和风 API Key（同上，仅本地保存）
+    #[serde(default)]
+    pub qw_key: String,
+}
+
+fn default_wx_provider() -> String {
+    "openmeteo".into()
 }
 
 fn default_skin() -> String {
@@ -103,6 +117,9 @@ impl Default for SavedConfig {
             skin: default_skin(),
             skin_file: None,
             skin_level: None,
+            wx_provider: default_wx_provider(),
+            qw_host: String::new(),
+            qw_key: String::new(),
         }
     }
 }
@@ -141,7 +158,7 @@ fn resolve_dir() -> PathBuf {
     {
         if ensure_writable(&portable) {
             if let Some(exe_dir) = portable.parent() {
-                if should_migrate_legacy(exe_dir) {
+                if should_migrate_legacy(exe_dir, &legacy) {
                     migrate_legacy(&legacy, &portable, exe_dir);
                 }
             }
@@ -169,13 +186,20 @@ fn ensure_writable(dir: &Path) -> bool {
 /// 判断是否需要从旧版位置迁移数据到程序目录 `data\`：
 /// - 全新解压的便携包（目录旁没有旧插件数据、也不是覆盖安装的安装版）保持独立干净，**不拉取**系统里其它旧版 %APPDATA% 数据；
 /// - 老便携版升级（`plugins/zhishi-events/data.json` 就在程序目录旁）与 Inno Setup 安装版覆盖升级（同级有 `unins*.exe`）执行迁移；
+/// - 旧版凡日历 1.x 的配置位于 `%APPDATA%\ZhishiCalendar\config.json`（含 `wx_provider` / `qw_key` 字段），
+///   检测到这类配置时同样迁移，保证老用户升级后城市、布局与和风凭据不丢；
 /// - 显式设置 `ZHISHI_MIGRATE_LEGACY=1` 可强制迁移。
-fn should_migrate_legacy(exe_dir: &Path) -> bool {
+fn should_migrate_legacy(exe_dir: &Path, legacy: &Path) -> bool {
     if std::env::var_os("ZHISHI_MIGRATE_LEGACY").is_some() {
         return true;
     }
     if exe_dir.join("plugins").join("zhishi-events").join("data.json").is_file() {
         return true;
+    }
+    if let Ok(txt) = std::fs::read_to_string(legacy.join("config.json")) {
+        if txt.contains("\"wx_provider\"") || txt.contains("\"qw_key\"") {
+            return true;
+        }
     }
     if let Ok(entries) = std::fs::read_dir(exe_dir) {
         for e in entries.flatten() {
@@ -455,24 +479,39 @@ mod tests {
         std::fs::write(legacy.join("notes.json"), r#"{\"v\":1,\"events\":[1]}"#).unwrap();
         let exe_dir = root.join("portable_clean");
         std::fs::create_dir_all(&exe_dir).unwrap();
-        assert!(!should_migrate_legacy(&exe_dir), "全新便携目录不应触发 APPDATA 迁移");
+        assert!(!should_migrate_legacy(&exe_dir, &legacy), "全新便携目录不应触发 APPDATA 迁移");
 
         // 出现安装版卸载器 unins000.exe -> 视为老安装版覆盖升级，允许迁移
         std::fs::write(exe_dir.join("unins000.exe"), b"").unwrap();
-        assert!(should_migrate_legacy(&exe_dir));
+        assert!(should_migrate_legacy(&exe_dir, &legacy));
 
         // 或者程序目录旁存在老便携插件 data.json -> 允许迁移
         std::fs::remove_file(exe_dir.join("unins000.exe")).unwrap();
         let local_old = exe_dir.join("plugins").join("zhishi-events");
         std::fs::create_dir_all(&local_old).unwrap();
         std::fs::write(local_old.join("data.json"), r#"{\"v\":1,\"events\":[{\"title\":\"local\"}]}"#).unwrap();
-        assert!(should_migrate_legacy(&exe_dir));
+        assert!(should_migrate_legacy(&exe_dir, &legacy));
 
         // 执行迁移时优先取本程序目录旁的老便携插件数据，而非 APPDATA 的旧数据
         let data = exe_dir.join("data");
         migrate_legacy(&legacy, &data, &exe_dir);
         let notes = std::fs::read_to_string(data.join("notes.json")).unwrap();
         assert!(notes.contains("local"), "应优先迁移本程序目录旁的旧插件数据: {notes}");
+    }
+
+    #[test]
+    fn fancalendar_legacy_config_triggers_migration() {
+        let root = tmp("fancalendar_legacy");
+        let legacy = root.join("appdata");
+        let exe_dir = root.join("app");
+        std::fs::create_dir_all(&legacy).unwrap();
+        std::fs::create_dir_all(&exe_dir).unwrap();
+        std::fs::write(
+            legacy.join("config.json"),
+            r#"{"mode":"city","wx_provider":"qweather","qw_host":"x.qweatherapi.com","qw_key":"k"}"#,
+        )
+        .unwrap();
+        assert!(should_migrate_legacy(&exe_dir, &legacy), "旧版凡日历配置应触发迁移");
     }
 
     #[test]
@@ -485,7 +524,7 @@ mod tests {
         std::fs::write(exe_dir.join("unins000.exe"), b"").unwrap();
         std::fs::write(legacy.join("notes.json"), r#"{\"v\":1,\"events\":[{\"title\":\"root\"}]}"#).unwrap();
         std::fs::write(legacy.join("plugins").join("zhishi-events").join("data.json"), r#"{\"v\":1,\"events\":[{\"title\":\"old_plugin\"}]}"#).unwrap();
-        assert!(should_migrate_legacy(&exe_dir));
+        assert!(should_migrate_legacy(&exe_dir, &legacy));
         let data = exe_dir.join("data");
         migrate_legacy(&legacy, &data, &exe_dir);
         let notes = std::fs::read_to_string(data.join("notes.json")).unwrap();

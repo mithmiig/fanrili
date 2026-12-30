@@ -167,6 +167,15 @@ pub struct Ui {
     pub theme: u8,
     /// 布局偏好：0=自动 1=竖版 2=左右
     pub layout: u8,
+    /// 天气数据源：0=Open-Meteo 1=和风（与设置项/配置同步）
+    pub wx_provider: u8,
+    /// 和风凭据（仅本机；Ui 侧副本供设置页显示与编辑）
+    pub qw_host: String,
+    pub qw_key: String,
+    /// 各输入框在面板中的矩形（绘制时记录，x/y/w/h 逻辑坐标）：0=保留 1=城市搜索 2=和风Host 3=和风Key
+    pub edit_rects: [std::cell::Cell<Option<(f32, f32, f32, f32)>>; 4],
+    /// 点击输入框后向宿主请求弹出系统编辑框覆盖层：(kind, 面板逻辑矩形, 初始文本)
+    pub edit_req: std::cell::Cell<Option<(u8, (f32, f32, f32, f32), String)>>,
     /// 高度不足时的左右布局
     pub landscape: bool,
     /// 设置页内容可滚动的最大距离（绘制时更新，供滚轮事件限制范围）
@@ -234,6 +243,11 @@ impl Ui {
             update: UpdateUi::Idle,
             theme: 0,
             layout: 0,
+            wx_provider: 0,
+            qw_host: String::new(),
+            qw_key: String::new(),
+            edit_rects: [std::cell::Cell::new(None), std::cell::Cell::new(None), std::cell::Cell::new(None), std::cell::Cell::new(None)],
+            edit_req: std::cell::Cell::new(None),
             landscape: false,
             settings_max_scroll: std::cell::Cell::new(0.0),
             hot_off: std::cell::Cell::new((0.0, 0.0)),
@@ -717,7 +731,7 @@ fn draw_titlebar(p: &Painter, s: &DrawingSession, ui: &Ui, pw: f32) {
     ui.add_hot(Hot::Titlebar, 14.0, 12.0, drag_w, 30.0);
 
     let name = Ts::new(13.0, WEIGHT_BOLD, 0.0).ls(0.6);
-    let nw = p.text(s, 18.0, 17.25, "知时日历", &name, pal().text);
+    let nw = p.text(s, 18.0, 17.25, "凡日历", &name, pal().text);
     let ver = Ts::new(10.5, WEIGHT_NORMAL, 0.0).ls(0.2);
     p.text(s, 18.0 + nw + 6.0, 19.25, concat!("v", env!("CARGO_PKG_VERSION")), &ver, pal().text3);
 
@@ -1193,7 +1207,9 @@ fn almanac_metrics(p: &Painter, ui: &Ui, top: f32) -> AlmanacMetrics {
     let line2_y = line1_y + line1_h + 6.0;
     let line2_h = (1.0 + key_h).max(ji_h);
     let metas_y = line2_y + line2_h + 8.0;
-    let metas_h = 1.0 + 7.0 + 3.0 * 15.95 + 2.0 * 3.0;
+    // 元信息行数：天气就绪时多一行常驻「湿度 · 过敏」
+    let meta_rows = 3.0f32 + if matches!(ui.wx, WxView::Ok(_)) { 1.0 } else { 0.0 };
+    let metas_h = 1.0 + 7.0 + meta_rows * 15.95 + (meta_rows - 1.0) * 3.0;
     let card_h = (metas_y + metas_h + 9.0) - top;
 
     AlmanacMetrics {
@@ -1332,12 +1348,19 @@ fn draw_almanac_inner(p: &Painter, s: &DrawingSession, ui: &Ui) {
         p.fill_rect(s, dx, metas_y, w, 1.0, pal().line(0.10));
         dx += 5.0;
     }
-    // 三行元信息
+    // 元信息（天气就绪时首行为常驻「湿度 · 过敏」指标，其后为黄历三行）
     let metas_text_y = metas_y + 8.0;
-    let metas = [&ui.al.meta1, &ui.al.meta2, &ui.al.meta3];
-    for (i, meta) in metas.iter().enumerate() {
+    let mut metas: Vec<(String, bool)> = Vec::new();
+    if let WxView::Ok(w) = &ui.wx {
+        metas.push((w.wx_metas(), true));
+    }
+    metas.push((ui.al.meta1.clone(), false));
+    metas.push((ui.al.meta2.clone(), false));
+    metas.push((ui.al.meta3.clone(), false));
+    for (i, (meta, is_wx)) in metas.iter().enumerate() {
         let y = metas_text_y + i as f32 * (15.95 + 3.0);
-        p.text_trim(s, left, y, right - left, meta, &t_meta, pal().text3);
+        let color = if *is_wx { pal().text2 } else { pal().text3 };
+        p.text_trim(s, left, y, right - left, meta, &t_meta, color);
     }
     let _ = Vector2::new(0.0, 0.0);
 }
